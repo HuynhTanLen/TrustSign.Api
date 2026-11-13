@@ -503,7 +503,7 @@ internal sealed class ContractService(
 
         if (contract.Status == ContractStatus.Completed)
         {
-            await NotifyCcRecipientsAsync(contract, cancel);
+            await NotifyCompletedAsync(contract, cancel);
         }
         else if (contract.Signers.FirstOrDefault(s => s.Status == SignerStatus.Current) is { } next)
         {
@@ -774,42 +774,55 @@ internal sealed class ContractService(
         }
     }
 
-    private async Task NotifyCcRecipientsAsync(Contract contract, CancellationToken cancel)
+    /// <summary>
+    /// Hoàn tất thì gửi bản PDF đã ký đính kèm cho mọi bên (người ký, người duyệt, điều phối, Cc) và người khởi tạo: đối tác
+    /// ở doanh nghiệp khác không có quyền vào hệ thống nên email là chỗ họ giữ bản đã ký. Mỗi địa chỉ nhận một thư.
+    /// </summary>
+    private async Task NotifyCompletedAsync(Contract contract, CancellationToken cancel)
     {
-        var ccSigners = contract.Signers.Where(s => s.Role == RecipientRole.Cc).ToList();
-        if (ccSigners.Count == 0) return;
+        byte[]? pdf = await fileStorage.ReadAsync(contract.HasSignedFile ? contract.SignedStorageKey : contract.StorageKey, cancel);
+        EmailAttachment? attachment = pdf is null ? null : new EmailAttachment($"{contract.Code}-da-ky.pdf", pdf, "application/pdf");
+        if (attachment is null)
+        {
+            logger.LogWarning("Không đọc được PDF của hợp đồng {ContractCode} để đính kèm email hoàn tất", contract.Code);
+        }
+
+        User? creator = await users.FindByIdAsync(contract.CreatedByUserId, cancel);
+        List<(string Email, string Name, bool IsCreator)> recipients = [];
+        if (creator is not null)
+        {
+            recipients.Add((creator.Email, creator.FullName, true));
+        }
+
+        recipients.AddRange(contract.Signers.OrderBy(s => s.SignOrder).Select(s => (s.Email, s.FullName, false)));
 
         string baseUrl = _smtpOptions.FrontendBaseUrl.TrimEnd('/');
         string viewUrl = $"{baseUrl}/app/contracts/{contract.Id}";
         string safeTitle = WebUtility.HtmlEncode(contract.Title);
-
-        foreach (ContractSigner cc in ccSigners)
+        foreach ((string email, string name, bool isCreator) in recipients.DistinctBy(r => r.Email, StringComparer.OrdinalIgnoreCase))
         {
             try
             {
-                string safeName = WebUtility.HtmlEncode(cc.FullName);
+                string view = isCreator
+                    ? $"""<p style="margin:24px 0;"><a href="{viewUrl}" style="background:#1b3a5c;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:4px;display:inline-block;font-weight:600;">Xem trong hệ thống</a></p>"""
+                    : string.Empty;
                 string html = $"""
                     <div style="font-family:'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2328;line-height:1.6;">
                       <h2 style="color:#1b3a5c;margin-bottom:12px;">Hợp đồng điện tử đã hoàn tất</h2>
-                      <p>Xin chào <strong>{safeName}</strong>,</p>
-                      <p>Hợp đồng <strong>{safeTitle}</strong> (Mã: <code>{contract.Code}</code>) mà bạn được chỉ định nhận bản sao (Cc) đã được tất cả các bên ký duyệt hoàn tất.</p>
-                      <p style="margin:24px 0;">
-                        <a href="{viewUrl}" style="background:#1b3a5c;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:4px;display:inline-block;font-weight:600;">
-                          Xem hợp đồng đã hoàn tất
-                        </a>
-                      </p>
-                      <p style="font-size:13px;color:#5f6b7a;">Hoặc mở trực tiếp: <a href="{viewUrl}">{viewUrl}</a></p>
+                      <p>Xin chào <strong>{WebUtility.HtmlEncode(name)}</strong>,</p>
+                      <p>Hợp đồng <strong>{safeTitle}</strong> (Mã: <code>{contract.Code}</code>) đã được tất cả các bên ký hoàn tất. Bản PDF mang chữ ký được đính kèm email này, vui lòng lưu giữ.</p>
+                      {view}
+                      <p style="font-size:12px;color:#5f6b7a;">Mã băm SHA-256 của bản đính kèm: <code>{contract.CurrentFileHash}</code></p>
                       <p style="font-size:12px;color:#5f6b7a;">Hệ thống hợp đồng điện tử Chữ Tín ({baseUrl}).</p>
                     </div>
                     """;
-
                 await emailSender.SendAsync(
-                    new EmailMessage(cc.Email, $"[Chữ Tín] Bản sao hợp đồng hoàn tất: {contract.Code} - {contract.Title}", html),
+                    new EmailMessage(email, $"[Chữ Tín] Hợp đồng đã hoàn tất: {contract.Code} - {contract.Title}", html, attachment),
                     cancel);
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Không gửi được email thông báo hoàn tất tới người nhận Cc {Email}", cc.Email);
+                logger.LogWarning(ex, "Không gửi được email hoàn tất tới {Email}", email);
             }
         }
     }

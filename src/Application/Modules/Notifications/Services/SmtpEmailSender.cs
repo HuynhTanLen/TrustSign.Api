@@ -23,6 +23,11 @@ internal sealed class SmtpEmailSender(IOptions<SmtpOptions> options, ILogger<Smt
             IsBodyHtml = true
         };
         mail.To.Add(new MailAddress(message.To));
+        if (message.Attachment is { } attachment)
+        {
+            // MailMessage.Dispose đóng luôn luồng của file đính kèm.
+            mail.Attachments.Add(new Attachment(new MemoryStream(attachment.Content), attachment.FileName, attachment.ContentType));
+        }
 
         using SmtpClient client = new(_options.Host, _options.Port)
         {

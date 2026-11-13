@@ -546,6 +546,24 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task Completion_email_goes_once_to_a_person_who_is_both_creator_and_signer()
+    {
+        byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-DUP", "Nội dung", _clock.GetUtcNow());
+        Guid contractId = (await _contractService.UploadDraftAsync(
+            _tenantA, _ownerUserId, "Người tạo cũng ký", pdf,
+            [new SetSignerItemDto("Chủ DN", "OWNER@chutin.vn", 1, PageNumber: 1, BoxX: 60, BoxY: 100, BoxWidth: 150, BoxHeight: 50)],
+            Cancel)).Value.ContractId;
+        await _contractService.SendForSigningAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, new SendContractRequestDto(_clock.GetUtcNow().AddDays(3)), Cancel);
+        IContractRepository repo = _store;
+        Contract contract = (await repo.FindByIdAsync(_tenantA, contractId, Cancel))!;
+
+        await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, Cancel);
+
+        Assert.Single(_emails.All, m => m.Subject.Contains("Hợp đồng đã hoàn tất", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Unverified_tenant_can_draft_but_cannot_send_until_verified()
     {
         byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-NV", "Nội dung", _clock.GetUtcNow());
@@ -758,10 +776,21 @@ public sealed class ContractFlowTests : IDisposable
         Assert.Equal(ContractStatus.Completed.ToString(), detailDone.Value.Status);
         Assert.Equal(SignerStatus.Signed.ToString(), detailDone.Value.Signers[2].Status);
 
-        // Kiểm tra email gửi cho người nhận Cc
-        Assert.NotNull(_emails.LastSent);
-        Assert.Equal("cc4@company.vn", _emails.LastSent!.To);
-        Assert.Contains("Bản sao hợp đồng hoàn tất", _emails.LastSent!.Subject);
+        // Hoàn tất: mọi bên và người khởi tạo nhận đúng một thư kèm bản PDF đã ký, kể cả người ngoài doanh nghiệp và người Cc.
+        List<EmailMessage> completed = _emails.All.Where(m => m.Subject.Contains("Hợp đồng đã hoàn tất", StringComparison.Ordinal)).ToList();
+        Assert.Equal(
+            ["approver2@company.vn", "cc4@company.vn", "owner@chutin.vn", "signer1@company.vn", "signer3@company.vn"],
+            completed.Select(m => m.To).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(5, completed.Count);
+        Assert.All(completed, m =>
+        {
+            Assert.NotNull(m.Attachment);
+            Assert.EndsWith("-da-ky.pdf", m.Attachment!.FileName);
+            Assert.Equal("application/pdf", m.Attachment.ContentType);
+            Assert.True(m.Attachment.Content.AsSpan().StartsWith("%PDF-"u8));
+        });
+        // Chỉ người khởi tạo có liên kết vào hệ thống; người ngoài chỉ nhận bản đính kèm.
+        Assert.Single(completed, m => m.HtmlBody.Contains("Xem trong hệ thống", StringComparison.Ordinal));
 
         // Dòng thời gian đọc từ chuỗi audit của chính hợp đồng này (AUD-01)
         Assert.Equal(
@@ -860,9 +889,12 @@ public sealed class ContractFlowTests : IDisposable
     {
         public EmailMessage? LastSent { get; set; }
 
+        public List<EmailMessage> All { get; } = [];
+
         public Task SendAsync(EmailMessage message, CancellationToken cancel)
         {
             LastSent = message;
+            All.Add(message);
             return Task.CompletedTask;
         }
     }
