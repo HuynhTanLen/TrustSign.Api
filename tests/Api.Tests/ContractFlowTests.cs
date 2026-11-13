@@ -37,8 +37,11 @@ public sealed class ContractFlowTests : IDisposable
     private readonly InMemoryAuditLogger _audit;
 
     // Đủ để qua kiểm tra chữ ký PNG: 8 byte đầu là magic bytes của PNG.
-    private static readonly string TestSignaturePng =
-        "data:image/png;base64," + Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]);
+    // PNG 1x1 thật: server đóng chữ ký lên PDF nên chỉ đúng vài byte đầu là chưa đủ.
+    private const string RealPngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+    private static readonly string TestSignaturePng = "data:image/png;base64," + RealPngBase64;
     private readonly IMediaStorage _fileStorage;
     private readonly IContractPdfGenerator _pdfGenerator = new ContractPdfGenerator();
     private readonly ITemplateService _templateService;
@@ -449,6 +452,97 @@ public sealed class ContractFlowTests : IDisposable
 
         Assert.Equal(ContractStatus.Draft.ToString(), detail.Value.Status);
         Assert.Null(detail.Value.SentAt);
+    }
+
+    [Fact]
+    public async Task Each_signature_is_stamped_onto_a_rebuilt_pdf_and_completion_adds_the_certificate_page()
+    {
+        byte[] original = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-STAMP", "Nội dung", _clock.GetUtcNow());
+        Guid contractId = (await _contractService.UploadDraftAsync(
+            _tenantA, _ownerUserId, "Hợp đồng đóng chữ ký", original,
+            [
+                new SetSignerItemDto("Ký Một", "k1@a.vn", 1, PageNumber: 1, BoxX: 60, BoxY: 100, BoxWidth: 150, BoxHeight: 50),
+                new SetSignerItemDto("Ký Hai", "k2@b.vn", 2, PageNumber: 1, BoxX: 300, BoxY: 100, BoxWidth: 150, BoxHeight: 50),
+            ],
+            Cancel)).Value.ContractId;
+        Assert.True((await _contractService.SendForSigningAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, new SendContractRequestDto(_clock.GetUtcNow().AddDays(3)), Cancel)).IsSuccess);
+
+        IContractRepository repo = _store;
+        Contract contract = (await repo.FindByIdAsync(_tenantA, contractId, Cancel))!;
+        string originalHash = contract.OriginalFileHash;
+        Assert.False(contract.HasSignedFile);
+
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, Cancel)).IsSuccess);
+
+        Assert.True(contract.HasSignedFile);
+        byte[] afterFirst = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(afterFirst)), contract.CurrentFileHash);
+        Assert.Equal(1, ImagesOnPage(afterFirst, 1));
+        Assert.Equal(PagesOf(original), PagesOf(afterFirst));
+
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, Cancel)).IsSuccess);
+
+        byte[] final = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
+        Assert.Equal(2, ImagesOnPage(final, 1));
+        Assert.Equal(PagesOf(original) + 1, PagesOf(final));
+        string certificate = TextOfPage(final, PagesOf(final));
+        Assert.Contains("GIẤY CHỨNG NHẬN HOÀN TẤT KÝ ĐIỆN TỬ", certificate);
+        Assert.Contains(originalHash[..16], certificate);
+        Assert.Contains("Ký Hai", certificate);
+
+        // Bản gốc và mã băm gốc không bao giờ đổi; người xem tài liệu qua liên kết nhận bản đã ký.
+        Assert.Equal(originalHash, contract.OriginalFileHash);
+        Assert.Equal(original, await _fileStorage.ReadAsync(contract.StorageKey, Cancel));
+        string docUrl = new HmacMediaSigner(Options.Create(new MediaOptions
+        {
+            StorageRootPath = Path.GetTempPath(),
+            PublicApiBaseUrl = "http://localhost:5050",
+            TokenSecret = "test_hmac_secret_key_for_document_tokens_2026",
+            UrlLifetimeMinutes = 30
+        })).CreateDocumentUrl(_tenantA, contractId, _clock.GetUtcNow());
+        string token = Uri.UnescapeDataString(docUrl[(docUrl.IndexOf("token=", StringComparison.Ordinal) + 6)..]);
+        Result<byte[]> served = await _contractService.GetDocumentBytesByTokenAsync(contractId, token, Cancel);
+        Assert.Equal(final, served.Value);
+    }
+
+    [Fact]
+    public async Task Signature_that_only_looks_like_a_png_is_refused_and_nothing_is_signed()
+    {
+        byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-BADPNG", "Nội dung", _clock.GetUtcNow());
+        Guid contractId = (await _contractService.UploadDraftAsync(
+            _tenantA, _ownerUserId, "Chữ ký giả", pdf,
+            [new SetSignerItemDto("Ký Một", "k1@a.vn", 1, PageNumber: 1, BoxX: 60, BoxY: 100, BoxWidth: 150, BoxHeight: 50)],
+            Cancel)).Value.ContractId;
+        await _contractService.SendForSigningAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, new SendContractRequestDto(_clock.GetUtcNow().AddDays(3)), Cancel);
+        IContractRepository repo = _store;
+        Contract contract = (await repo.FindByIdAsync(_tenantA, contractId, Cancel))!;
+        string fake = "data:image/png;base64," + Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]);
+
+        Result result = await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, fake, Cancel);
+
+        Assert.Equal(SigningErrors.SignatureImageInvalid, result.Error);
+        Assert.Equal(SignerStatus.Current, contract.Signers[0].Status);
+        Assert.False(contract.HasSignedFile);
+    }
+
+    private static int PagesOf(byte[] pdf)
+    {
+        using iText.Kernel.Pdf.PdfDocument doc = new(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
+        return doc.GetNumberOfPages();
+    }
+
+    private static int ImagesOnPage(byte[] pdf, int page)
+    {
+        using iText.Kernel.Pdf.PdfDocument doc = new(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
+        return doc.GetPage(page).GetResources().GetResourceNames(iText.Kernel.Pdf.PdfName.XObject).Count;
+    }
+
+    private static string TextOfPage(byte[] pdf, int page)
+    {
+        using iText.Kernel.Pdf.PdfDocument doc = new(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
+        return iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(doc.GetPage(page));
     }
 
     [Fact]

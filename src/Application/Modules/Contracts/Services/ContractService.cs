@@ -373,7 +373,8 @@ internal sealed class ContractService(
             return ContractErrors.ContractNotFound;
         }
 
-        byte[]? bytes = await fileStorage.ReadAsync(contract.StorageKey, cancel);
+        // Có người đã ký thì trả bản đã đóng chữ ký, để người ký sau và người xem thấy chữ ký của các lượt trước.
+        byte[]? bytes = await fileStorage.ReadAsync(contract.HasSignedFile ? contract.SignedStorageKey : contract.StorageKey, cancel);
         if (bytes is null)
         {
             return ContractErrors.ContractNotFound;
@@ -381,6 +382,81 @@ internal sealed class ContractService(
 
         return bytes;
     }
+
+    /// <summary>
+    /// Dựng lại bản PDF từ bản gốc kèm chữ ký của mọi người đã ký (và trang chứng nhận khi hoàn tất), lưu thành signed.pdf
+    /// và ghi mã băm mới vào hợp đồng. Dựng lại toàn bộ thay vì chồng thêm nên ký lại sau lỗi không bị đóng hai lần.
+    /// </summary>
+    private async Task<Result> WriteSignedPdfAsync(
+        Contract contract,
+        ContractSigner current,
+        byte[]? currentPng,
+        DateTimeOffset now,
+        CancellationToken cancel)
+    {
+        byte[]? original = await fileStorage.ReadAsync(contract.StorageKey, cancel);
+        if (original is null)
+        {
+            return ContractErrors.ContractNotFound;
+        }
+
+        List<ContractSigner> signed = [.. contract.Signers
+            .Where(s => s.Status == SignerStatus.Signed && s.Role != RecipientRole.Cc)
+            .OrderBy(s => s.SignOrder)];
+
+        List<SignatureStamp> stamps = [];
+        List<SignatureStamp> participants = [];
+        foreach (ContractSigner s in signed)
+        {
+            DateTimeOffset at = s.SignedAt ?? now;
+            participants.Add(new SignatureStamp(s.PageNumber, 0, 0, 0, 0, s.FullName, ParticipantRole(s.Role), s.SignOrder, at, null));
+
+            // Chỉ người ký có ô và ảnh; người điều phối giữ ô cho người ký bên đối tác nên không vẽ thêm lần nữa.
+            if (s.Role != RecipientRole.Signer)
+            {
+                continue;
+            }
+
+            byte[]? png = s.Id == current.Id
+                ? currentPng
+                : s.SignatureStorageKey is null ? null : await fileStorage.ReadAsync(s.SignatureStorageKey, cancel);
+            stamps.Add(new SignatureStamp(s.PageNumber, s.BoxX, s.BoxY, s.BoxWidth, s.BoxHeight, s.FullName, ParticipantRole(s.Role), s.SignOrder, at, png));
+        }
+
+        CompletionCertificate? certificate = contract.Status == ContractStatus.Completed
+            ? new CompletionCertificate(
+                contract.Code,
+                contract.Title,
+                contract.CreatorName,
+                contract.OriginalFileHash,
+                contract.SentAt ?? now,
+                contract.CompletedAt ?? now,
+                participants)
+            : null;
+
+        byte[] output;
+        try
+        {
+            output = pdfGenerator.ApplySignatures(original, stamps, certificate);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Không đóng được chữ ký lên PDF của hợp đồng {ContractCode}", contract.Code);
+            return ContractErrors.SignedPdfFailed;
+        }
+
+        await fileStorage.SaveAsync(contract.SignedStorageKey, output, cancel);
+        contract.RecordSignedFile(Convert.ToHexStringLower(SHA256.HashData(output)));
+        return Result.Success();
+    }
+
+    private static string ParticipantRole(RecipientRole role) => role switch
+    {
+        RecipientRole.Approver => "Người duyệt",
+        RecipientRole.Coordinator => "Người điều phối",
+        RecipientRole.Cc => "Nhận bản sao",
+        _ => "Người ký",
+    };
 
     public async Task<Result> ProcessSignOrApproveAsync(
         Guid contractId,
@@ -411,7 +487,8 @@ internal sealed class ContractService(
         if (signer.Role == RecipientRole.Signer)
         {
             signatureBytes = DecodeSignaturePng(signaturePng);
-            if (signatureBytes is null)
+            // Phải đọc được thành ảnh thật: đóng chữ ký lên PDF sau này sẽ hỏng nếu chỉ đúng vài byte đầu của PNG.
+            if (signatureBytes is null || !pdfGenerator.IsDecodableImage(signatureBytes))
             {
                 return SigningErrors.SignatureImageInvalid;
             }
@@ -429,6 +506,13 @@ internal sealed class ContractService(
         if (signatureBytes is not null)
         {
             await fileStorage.SaveAsync(signatureKey!, signatureBytes, cancel);
+        }
+
+        // Dựng bản PDF mang chữ ký trước khi ghi nhật ký để mã băm hiện hành đi vào chuỗi băm của lượt ký này.
+        Result written = await WriteSignedPdfAsync(contract, signer, signatureBytes, now, cancel);
+        if (written.IsFailure)
+        {
+            return written.Error;
         }
 
         bool isApprover = signer.Role == RecipientRole.Approver;

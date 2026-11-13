@@ -45,6 +45,9 @@ public static class ContractErrors
     public static readonly Error ContractNotSignable =
         Error.Conflict("Contract.NotSignable", "Hợp đồng không còn ở trạng thái chờ ký (đã hoàn tất, bị từ chối, bị hủy hoặc hết hạn).");
 
+    public static readonly Error SignedPdfFailed =
+        Error.Conflict("Contract.SignedPdfFailed", "Không đóng được chữ ký lên file PDF của hợp đồng (file có thể bị hỏng). Vui lòng thử lại hoặc liên hệ người khởi tạo.");
+
     public static readonly Error ContractExpired =
         Error.Conflict("Contract.Expired", "Hợp đồng đã quá hạn ký.");
 

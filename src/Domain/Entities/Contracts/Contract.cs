@@ -54,6 +54,15 @@ public sealed class Contract
 
     public long FileSizeBytes { get; private set; }
 
+    /// <summary>Khóa của bản PDF đã đóng chữ ký (dựng lại từ bản gốc sau mỗi lượt ký); chỉ có file này khi <see cref="HasSignedFile"/>.</summary>
+    public string SignedStorageKey => $"tenants/{TenantId:D}/contracts/{Id:D}/signed.pdf";
+
+    /// <summary>Đã có bản PDF mang chữ ký: mã băm hiện hành khác mã băm bản gốc.</summary>
+    public bool HasSignedFile => !string.Equals(CurrentFileHash, OriginalFileHash, StringComparison.Ordinal);
+
+    /// <summary>Ghi mã băm SHA-256 của bản PDF đã đóng chữ ký vừa lưu; bản gốc <see cref="OriginalFileHash"/> không bao giờ đổi.</summary>
+    public void RecordSignedFile(string sha256Hex) => CurrentFileHash = sha256Hex.Trim().ToLowerInvariant();
+
     public Guid CreatedByUserId { get; private set; }
 
     public string CreatorName { get; private set; } = null!;
