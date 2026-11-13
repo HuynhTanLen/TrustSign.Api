@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace TrustSign.Application.Modules.Subscriptions;
 
@@ -18,7 +19,12 @@ public static class SubscriptionsModule
         services.AddScoped<IPlanService, PlanService>();
         services.AddScoped<ISubscriptionService, SubscriptionService>();
         services.AddScoped<ISepayWebhookService, SepayWebhookService>();
-        services.AddScoped<IQuotaService, QuotaService>();
+        services.AddOptions<QuotaOptions>().BindConfiguration(QuotaOptions.SectionName);
+        services.AddScoped<QuotaService>();
+        services.AddScoped<IQuotaService>(sp =>
+            sp.GetRequiredService<IOptions<QuotaOptions>>().Value.EnforceQuota
+                ? sp.GetRequiredService<QuotaService>()
+                : new UnmeteredQuotaService());
         services.AddScoped<IInvoicePdfService, InvoicePdfService>();
 
         services.AddHostedService<SubscriptionExpirationWorker>();
