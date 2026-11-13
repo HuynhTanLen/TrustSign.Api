@@ -247,9 +247,9 @@ public sealed class Contract
     /// </summary>
     public Result SignOrApproveCurrent(Guid signerId, DateTimeOffset now, string? signatureStorageKey = null)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        if (NotOpenForSigning(now) is { } closed)
         {
-            return ContractErrors.ContractNotEditable;
+            return closed;
         }
 
         ContractSigner? current = _signers.FirstOrDefault(s => s.Id == signerId);
@@ -284,9 +284,9 @@ public sealed class Contract
     /// </summary>
     public Result Coordinate(Guid coordinatorId, IReadOnlyList<ContractSignerSpec> recipients, DateTimeOffset now)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        if (NotOpenForSigning(now) is { } closed)
         {
-            return ContractErrors.ContractNotEditable;
+            return closed;
         }
 
         ContractSigner? coordinator = _signers.FirstOrDefault(s => s.Id == coordinatorId);
@@ -394,9 +394,9 @@ public sealed class Contract
     /// </summary>
     public Result DeclineCurrent(Guid signerId, string reason, DateTimeOffset now)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        if (NotOpenForSigning(now) is { } closed)
         {
-            return ContractErrors.ContractCannotCancel;
+            return closed;
         }
 
         ContractSigner? current = _signers.FirstOrDefault(s => s.Id == signerId);
@@ -438,14 +438,28 @@ public sealed class Contract
 
     public bool MarkExpiredIfDue(DateTimeOffset now)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing) ||
-            !DueAt.HasValue ||
-            now < DueAt.Value)
+        if (Status is not (ContractStatus.Pending or ContractStatus.Signing) || !IsPastDue(now))
         {
             return false;
         }
 
         Status = ContractStatus.Expired;
         return true;
+    }
+
+    private bool IsPastDue(DateTimeOffset now) => DueAt.HasValue && now >= DueAt.Value;
+
+    /// <summary>
+    /// Ký, duyệt, điều phối và từ chối chỉ hợp lệ khi hợp đồng còn mở. Quá hạn là chặn ngay, không chờ tiến trình quét
+    /// (chạy mỗi 10 phút) đổi trạng thái sang Hết hạn, nếu không người ký vẫn ký được một lúc sau khi trang đã báo hết hạn.
+    /// </summary>
+    private Error? NotOpenForSigning(DateTimeOffset now)
+    {
+        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        {
+            return ContractErrors.ContractNotSignable;
+        }
+
+        return IsPastDue(now) ? ContractErrors.ContractExpired : null;
     }
 }

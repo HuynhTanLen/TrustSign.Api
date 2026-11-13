@@ -42,6 +42,12 @@ public static class ContractErrors
     public static readonly Error InvalidDueDate =
         Error.Validation("Contract.InvalidDueDate", "Thời hạn ký phải lớn hơn thời điểm hiện tại.");
 
+    public static readonly Error ContractNotSignable =
+        Error.Conflict("Contract.NotSignable", "Hợp đồng không còn ở trạng thái chờ ký (đã hoàn tất, bị từ chối, bị hủy hoặc hết hạn).");
+
+    public static readonly Error ContractExpired =
+        Error.Conflict("Contract.Expired", "Hợp đồng đã quá hạn ký.");
+
     public static readonly Error ContractCannotCancel =
         Error.Validation("Contract.CannotCancel", "Chỉ có thể hủy hợp đồng khi đang ở trạng thái Nháp, Chờ ký hoặc Đang ký.");
 

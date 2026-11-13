@@ -54,7 +54,7 @@ public sealed class ContractStateMachineTests
         Contract c = Contract.CreateDraft(Guid.NewGuid(), Guid.NewGuid(), "HD-2", "HĐ", null, "k", new string('a', 64), 100, Guid.NewGuid(), "A", Now).Value;
         c.SetSigners([new ContractSignerSpec("Người 1", "n1@x.vn")], Now);
 
-        Assert.Equal(ContractErrors.ContractNotEditable, c.SignOrApproveCurrent(c.Signers[0].Id, Now).Error);
+        Assert.Equal(ContractErrors.ContractNotSignable, c.SignOrApproveCurrent(c.Signers[0].Id, Now).Error);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class ContractStateMachineTests
         Assert.True(c.DeclineCurrent(SignerAt(c, 2), "Sai giá", Now).IsSuccess);
 
         Assert.Equal(ContractStatus.Declined, c.Status);
-        Assert.Equal(ContractErrors.ContractNotEditable, c.SignOrApproveCurrent(SignerAt(c, 3), Now).Error);
+        Assert.Equal(ContractErrors.ContractNotSignable, c.SignOrApproveCurrent(SignerAt(c, 3), Now).Error);
         Assert.Equal(ContractErrors.ContractCannotCancel, c.Cancel(Now).Error);
     }
 
@@ -95,6 +95,40 @@ public sealed class ContractStateMachineTests
         done.SignOrApproveCurrent(SignerAt(done, 1), Now);
         Assert.False(done.MarkExpiredIfDue(Now.AddDays(10)));
         Assert.Equal(ContractStatus.Completed, done.Status);
+    }
+
+    [Fact]
+    public void Sign_decline_and_coordinate_are_refused_after_the_due_date_even_before_the_sweep_runs()
+    {
+        // Hạn là Now + 3 ngày; hợp đồng vẫn đang Pending vì tiến trình quét (10 phút một lần) chưa chạy.
+        DateTimeOffset late = Now.AddDays(3);
+
+        Contract sign = SentContract();
+        Assert.Equal(ContractErrors.ContractExpired, sign.SignOrApproveCurrent(SignerAt(sign, 1), late).Error);
+        Assert.Equal(SignerStatus.Current, sign.Signers.Single(s => s.SignOrder == 1).Status);
+        Assert.Equal(ContractStatus.Pending, sign.Status);
+
+        Contract decline = SentContract();
+        Assert.Equal(ContractErrors.ContractExpired, decline.DeclineCurrent(SignerAt(decline, 1), "Muộn", late).Error);
+        Assert.Equal(ContractStatus.Pending, decline.Status);
+
+        Contract coordinate = SentWithCoordinator();
+        Assert.Equal(
+            ContractErrors.ContractExpired,
+            coordinate.Coordinate(SignerAt(coordinate, 2), [new ContractSignerSpec("Ký B", "k@b.vn")], late).Error);
+
+        // Còn trong hạn một giây thì vẫn ký được.
+        Contract ontime = SentContract();
+        Assert.True(ontime.SignOrApproveCurrent(SignerAt(ontime, 1), late.AddSeconds(-1)).IsSuccess);
+    }
+
+    [Fact]
+    public void Decline_on_a_closed_contract_reports_not_signable_not_cannot_cancel()
+    {
+        Contract done = SentContract(signers: 1);
+        done.SignOrApproveCurrent(SignerAt(done, 1), Now);
+
+        Assert.Equal(ContractErrors.ContractNotSignable, done.DeclineCurrent(SignerAt(done, 1), "Muộn", Now).Error);
     }
 
     // Bên A ký (1) → đầu mối bên B điều phối (2, giữ ô ký cho bên B) → Cc (3).
