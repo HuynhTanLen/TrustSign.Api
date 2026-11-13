@@ -117,7 +117,7 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
         }
     }
 
-    public byte[] ApplySignatures(byte[] originalPdf, IReadOnlyList<SignatureStamp> stamps, CompletionCertificate? certificate)
+    public byte[] ApplySignatures(byte[] originalPdf, IReadOnlyList<SignatureStamp> stamps)
     {
         using MemoryStream output = new();
         using (PdfReader reader = new(new MemoryStream(originalPdf)))
@@ -130,12 +130,6 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
                 DrawStamp(pdf, font, stamp);
             }
 
-            if (certificate is not null)
-            {
-                // Dựng trang chứng nhận thành tài liệu riêng rồi chép sang: Document phủ lên một PDF đã có trang sẽ viết đè lên trang đầu.
-                using PdfDocument certificatePdf = new(new PdfReader(new MemoryStream(RenderCertificate(certificate))));
-                certificatePdf.CopyPagesTo(1, certificatePdf.GetNumberOfPages(), pdf);
-            }
         }
 
         return output.ToArray();
@@ -182,72 +176,4 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
         canvas.Release();
     }
 
-    private static byte[] RenderCertificate(CompletionCertificate cert)
-    {
-        using MemoryStream buffer = new();
-        using (PdfDocument certificatePdf = new(new PdfWriter(buffer)))
-        using (Document doc = new(certificatePdf, PageSize.A4))
-        {
-            AddCertificate(doc, VietnamesePdfFontProvider.CreateFont(), cert);
-        }
-
-        return buffer.ToArray();
-    }
-
-    private static void AddCertificate(Document doc, PdfFont font, CompletionCertificate cert)
-    {
-        doc.SetFont(font);
-        doc.SetMargins(50, 55, 50, 55);
-
-        doc.Add(new Paragraph("GIẤY CHỨNG NHẬN HOÀN TẤT KÝ ĐIỆN TỬ")
-            .SetTextAlignment(TextAlignment.CENTER)
-            .SetFontSize(14)
-            .SetFontColor(PrimaryBlue)
-            .SimulateBold());
-        doc.Add(new Paragraph("Hệ thống hợp đồng điện tử Chữ Tín (TrustSign)")
-            .SetTextAlignment(TextAlignment.CENTER)
-            .SetFontSize(9.5f)
-            .SetFontColor(TextMuted)
-            .SetMarginBottom(16));
-
-        Table info = new Table(UnitValue.CreatePercentArray([30, 70])).UseAllAvailableWidth().SetFontSize(10);
-        AddInfoRow(info, "Số hợp đồng", cert.ContractCode);
-        AddInfoRow(info, "Tên hợp đồng", cert.Title);
-        AddInfoRow(info, "Người khởi tạo", cert.CreatorName);
-        AddInfoRow(info, "Gửi ký lúc", Format(cert.SentAt));
-        AddInfoRow(info, "Hoàn tất lúc", Format(cert.CompletedAt));
-        AddInfoRow(info, "Mã băm SHA-256 của bản gốc", cert.OriginalHash);
-        doc.Add(info);
-
-        doc.Add(new Paragraph("Các bên tham gia").SetFontSize(11).SetMarginTop(16).SimulateBold());
-        Table people = new Table(UnitValue.CreatePercentArray([8, 32, 22, 38])).UseAllAvailableWidth().SetFontSize(9.5f);
-        foreach (string header in new[] { "Lượt", "Họ và tên", "Vai trò", "Thời điểm" })
-        {
-            people.AddHeaderCell(new Cell().Add(new Paragraph(header).SimulateBold()).SetBackgroundColor(new DeviceRgb(240, 244, 248)));
-        }
-
-        foreach (SignatureStamp p in cert.Participants.OrderBy(p => p.Order))
-        {
-            people.AddCell(p.Order.ToString());
-            people.AddCell(p.SignerName);
-            people.AddCell(p.Role);
-            people.AddCell(Format(p.SignedAt));
-        }
-
-        doc.Add(people);
-        doc.Add(new Paragraph(
-                "Người ký xác thực bằng liên kết riêng gửi qua email và mã OTP. Mã băm bản gốc ở trên dùng để đối chiếu " +
-                "nội dung hợp đồng chưa bị thay đổi; nhật ký thao tác của hợp đồng được nối thành chuỗi băm trên hệ thống.")
-            .SetFontSize(8.5f)
-            .SetFontColor(TextMuted)
-            .SetMarginTop(16));
-    }
-
-    private static void AddInfoRow(Table table, string label, string value)
-    {
-        table.AddCell(new Cell().Add(new Paragraph(label).SetFontColor(TextMuted)));
-        table.AddCell(new Cell().Add(new Paragraph(value)));
-    }
-
-    private static string Format(DateTimeOffset at) => at.ToOffset(VietnamOffset).ToString("dd/MM/yyyy HH:mm") + " (UTC+7)";
 }

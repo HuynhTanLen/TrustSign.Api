@@ -384,7 +384,7 @@ internal sealed class ContractService(
     }
 
     /// <summary>
-    /// Dựng lại bản PDF từ bản gốc kèm chữ ký của mọi người đã ký (và trang chứng nhận khi hoàn tất), lưu thành signed.pdf
+    /// Dựng lại bản PDF từ bản gốc kèm chữ ký của mọi người đã ký , lưu thành signed.pdf
     /// và ghi mã băm mới vào hợp đồng. Dựng lại toàn bộ thay vì chồng thêm nên ký lại sau lỗi không bị đóng hai lần.
     /// </summary>
     private async Task<Result> WriteSignedPdfAsync(
@@ -400,44 +400,22 @@ internal sealed class ContractService(
             return ContractErrors.ContractNotFound;
         }
 
-        List<ContractSigner> signed = [.. contract.Signers
-            .Where(s => s.Status == SignerStatus.Signed && s.Role != RecipientRole.Cc)
-            .OrderBy(s => s.SignOrder)];
-
+        // Chỉ người ký có ô và ảnh; người điều phối giữ ô cho người ký bên đối tác nên không vẽ thêm lần nữa.
         List<SignatureStamp> stamps = [];
-        List<SignatureStamp> participants = [];
-        foreach (ContractSigner s in signed)
+        foreach (ContractSigner s in contract.Signers
+                     .Where(s => s.Status == SignerStatus.Signed && s.Role == RecipientRole.Signer)
+                     .OrderBy(s => s.SignOrder))
         {
-            DateTimeOffset at = s.SignedAt ?? now;
-            participants.Add(new SignatureStamp(s.PageNumber, 0, 0, 0, 0, s.FullName, ParticipantRole(s.Role), s.SignOrder, at, null));
-
-            // Chỉ người ký có ô và ảnh; người điều phối giữ ô cho người ký bên đối tác nên không vẽ thêm lần nữa.
-            if (s.Role != RecipientRole.Signer)
-            {
-                continue;
-            }
-
             byte[]? png = s.Id == current.Id
                 ? currentPng
                 : s.SignatureStorageKey is null ? null : await fileStorage.ReadAsync(s.SignatureStorageKey, cancel);
-            stamps.Add(new SignatureStamp(s.PageNumber, s.BoxX, s.BoxY, s.BoxWidth, s.BoxHeight, s.FullName, ParticipantRole(s.Role), s.SignOrder, at, png));
+            stamps.Add(new SignatureStamp(s.PageNumber, s.BoxX, s.BoxY, s.BoxWidth, s.BoxHeight, s.FullName, s.SignedAt ?? now, png));
         }
-
-        CompletionCertificate? certificate = contract.Status == ContractStatus.Completed
-            ? new CompletionCertificate(
-                contract.Code,
-                contract.Title,
-                contract.CreatorName,
-                contract.OriginalFileHash,
-                contract.SentAt ?? now,
-                contract.CompletedAt ?? now,
-                participants)
-            : null;
 
         byte[] output;
         try
         {
-            output = pdfGenerator.ApplySignatures(original, stamps, certificate);
+            output = pdfGenerator.ApplySignatures(original, stamps);
         }
         catch (Exception ex)
         {
@@ -449,14 +427,6 @@ internal sealed class ContractService(
         contract.RecordSignedFile(Convert.ToHexStringLower(SHA256.HashData(output)));
         return Result.Success();
     }
-
-    private static string ParticipantRole(RecipientRole role) => role switch
-    {
-        RecipientRole.Approver => "Người duyệt",
-        RecipientRole.Coordinator => "Người điều phối",
-        RecipientRole.Cc => "Nhận bản sao",
-        _ => "Người ký",
-    };
 
     public async Task<Result> ProcessSignOrApproveAsync(
         Guid contractId,

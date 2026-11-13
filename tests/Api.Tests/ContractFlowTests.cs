@@ -455,7 +455,7 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
-    public async Task Each_signature_is_stamped_onto_a_rebuilt_pdf_and_completion_adds_the_certificate_page()
+    public async Task Each_signature_is_stamped_onto_a_rebuilt_pdf_and_the_page_count_never_changes()
     {
         byte[] original = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-STAMP", "Nội dung", _clock.GetUtcNow());
         Guid contractId = (await _contractService.UploadDraftAsync(
@@ -485,11 +485,11 @@ public sealed class ContractFlowTests : IDisposable
 
         byte[] final = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
         Assert.Equal(2, ImagesOnPage(final, 1));
-        Assert.Equal(PagesOf(original) + 1, PagesOf(final));
-        string certificate = TextOfPage(final, PagesOf(final));
-        Assert.Contains("GIẤY CHỨNG NHẬN HOÀN TẤT KÝ ĐIỆN TỬ", certificate);
-        Assert.Contains(originalHash[..16], certificate);
-        Assert.Contains("Ký Hai", certificate);
+        Assert.Equal(PagesOf(original), PagesOf(final));
+        string page = TextOfPage(final, 1);
+        Assert.Contains("Ký Một", page);
+        Assert.Contains("Ký Hai", page);
+        Assert.True(final.Length > afterFirst.Length);
 
         // Bản gốc và mã băm gốc không bao giờ đổi; người xem tài liệu qua liên kết nhận bản đã ký.
         Assert.Equal(originalHash, contract.OriginalFileHash);
