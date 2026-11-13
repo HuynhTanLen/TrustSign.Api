@@ -15,6 +15,7 @@ public static class IdentityModule
             .ValidateDataAnnotations()
             .ValidateOnStart();
         services.AddOptions<AdminSeedOptions>().BindConfiguration(AdminSeedOptions.SectionName);
+        services.AddOptions<EkycOptions>().BindConfiguration(EkycOptions.SectionName);
 
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<IAccessTokenIssuer, RsaAccessTokenIssuer>();
