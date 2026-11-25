@@ -8,6 +8,7 @@ using iText.Kernel.Pdf.Canvas.Parser;
 using iText.Kernel.Pdf.Canvas.Parser.Data;
 using iText.Kernel.Pdf.Canvas.Parser.Listener;
 using iText.Layout;
+using iText.Layout.Borders;
 using iText.Layout.Element;
 using iText.Layout.Properties;
 using TrustSign.Application.Shared.Pdf;
@@ -92,18 +93,53 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
                 doc.Add(p);
             }
 
-            // Vùng đại diện các bên ký ở cuối văn bản
-            doc.Add(new Paragraph(" ").SetMarginBottom(18));
-            // Tiêu đề đi liền khu vực ký: thiếu chỗ thì cả hai sang trang mới, để chữ ký luôn nằm ngay dưới tiêu đề này.
-            doc.Add(new Paragraph(SignatureHeader)
-                .SetFontSize(9.5f)
+            // Vùng đại diện các bên ký ở cuối văn bản: giữ toàn bộ khối ký đi liền nhau để không bị cắt ngang trang.
+            Div signatureSection = new Div()
+                .SetKeepTogether(true)
+                .SetMarginTop(20);
+
+            signatureSection.Add(new Paragraph(SignatureHeader)
+                .SetTextAlignment(TextAlignment.CENTER)
+                .SetFontSize(9f)
                 .SetFontColor(TextMuted)
-                .SetKeepWithNext(true)
+                .SetMarginBottom(8)
                 .SimulateBold());
-            doc.Add(new Div().SetHeight(SignatureZoneHeight).SetKeepTogether(true));
+
+            Table partyTable = new Table(UnitValue.CreatePercentArray([1f, 1f]))
+                .UseAllAvailableWidth()
+                .SetMarginBottom(0);
+
+            partyTable.AddCell(CreatePartyHeaderCell("ĐẠI DIỆN BÊN A"));
+            partyTable.AddCell(CreatePartyHeaderCell("ĐẠI DIỆN BÊN B"));
+            signatureSection.Add(partyTable);
+
+            signatureSection.Add(new Div().SetHeight(SignatureZoneHeight));
+            doc.Add(signatureSection);
         }
 
         return output.ToArray();
+    }
+
+    private static Cell CreatePartyHeaderCell(string title)
+    {
+        Cell cell = new Cell()
+            .SetBorder(Border.NO_BORDER)
+            .SetTextAlignment(TextAlignment.CENTER)
+            .SetPadding(0);
+
+        cell.Add(new Paragraph(title)
+            .SetFontSize(10.5f)
+            .SetFontColor(TextDark)
+            .SetMarginBottom(1)
+            .SimulateBold());
+
+        cell.Add(new Paragraph("(Ký, ghi rõ họ tên)")
+            .SetFontSize(8.5f)
+            .SetFontColor(TextMuted)
+            .SetMarginTop(0)
+            .SetMarginBottom(0));
+
+        return cell;
     }
 
     // Tọa độ ô ký do giao diện tính trên khổ A4 (595×842); PDF tải lên có khổ khác thì co giãn theo tỷ lệ trang.
@@ -124,24 +160,37 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
     }
 
     private const string SignatureHeader = "XÁC NHẬN CHỮ KÝ ĐIỆN TỬ CỦA CÁC BÊN THAM GIA";
-    private const float SignatureZoneHeight = 150f;
-    private const float SlotWidth = 175f;
-    private const float SlotHeight = 55f;
-    private const float SlotGap = 12f;
+    private const float SignatureZoneHeight = 155f;
+    private const float SlotWidth = 180f;
+    private const float SlotHeight = 52f;
+    private const float SlotGap = 22f;
     private const float PageLeftMargin = 55f;
+    private const float PrintableWidth = DesignWidth - (PageLeftMargin * 2f);
+    private const float PartyHeaderOffset = 40f;
 
     /// <summary>Vị trí tiêu đề khu vực ký trong PDF do hệ thống tự dựng: trang chứa nó và đường cơ sở của dòng chữ.</summary>
-    private sealed record SignatureHeaderPosition(int Page, float BaselineY);
+    private sealed record SignatureHeaderPosition(int Page, float BaselineY, bool HasPartyColumns);
 
     private sealed class HeaderFinder : IEventListener
     {
         public float? BaselineY { get; private set; }
+        public bool HasPartyColumns { get; private set; }
 
         public void EventOccurred(IEventData data, EventType type)
         {
-            if (BaselineY is null && data is TextRenderInfo info && info.GetText().Contains("XÁC NHẬN CHỮ KÝ", StringComparison.Ordinal))
+            if (data is not TextRenderInfo info)
+            {
+                return;
+            }
+
+            string text = info.GetText();
+            if (BaselineY is null && text.Contains("XÁC NHẬN CHỮ KÝ", StringComparison.Ordinal))
             {
                 BaselineY = info.GetBaseline().GetStartPoint().Get(1);
+            }
+            else if (text.Contains("ĐẠI DIỆN BÊN", StringComparison.Ordinal))
+            {
+                HasPartyColumns = true;
             }
         }
 
@@ -157,18 +206,61 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
             new PdfCanvasProcessor(finder).ProcessPageContent(pdf.GetPage(page));
             if (finder.BaselineY is { } y)
             {
-                return new SignatureHeaderPosition(page, y);
+                return new SignatureHeaderPosition(page, y, finder.HasPartyColumns);
             }
         }
 
         return null;
     }
 
-    /// <summary>Ô thứ <paramref name="slot"/> ngay dưới tiêu đề: hai ô mỗi hàng, hàng sau nằm dưới hàng trước.</summary>
+    private static void DrawPartyColumnHeaders(PdfDocument pdf, PdfFont font, SignatureHeaderPosition header)
+    {
+        PdfPage page = pdf.GetPage(Math.Clamp(header.Page, 1, pdf.GetNumberOfPages()));
+        PdfCanvas canvas = new(page);
+        float columnWidth = PrintableWidth / 2f;
+        string[] titles = ["ĐẠI DIỆN BÊN A", "ĐẠI DIỆN BÊN B"];
+        const string subtitle = "(Ký, ghi rõ họ tên)";
+
+        for (int col = 0; col < 2; col++)
+        {
+            float centerX = PageLeftMargin + (col * columnWidth) + (columnWidth / 2f);
+            string title = titles[col];
+            float titleW = font.GetWidth(title, 10.5f);
+            float subW = font.GetWidth(subtitle, 8.5f);
+
+            canvas.SaveState()
+                .BeginText()
+                .SetFontAndSize(font, 10.5f)
+                .SetFillColor(TextDark)
+                .SetStrokeColor(TextDark)
+                .SetLineWidth(0.3f)
+                .SetTextRenderingMode(PdfCanvasConstants.TextRenderingMode.FILL_STROKE)
+                .MoveText(centerX - (titleW / 2f), header.BaselineY - 18f)
+                .ShowText(title)
+                .EndText()
+                .RestoreState();
+
+            canvas.SaveState()
+                .BeginText()
+                .SetFontAndSize(font, 8.5f)
+                .SetFillColor(TextMuted)
+                .MoveText(centerX - (subW / 2f), header.BaselineY - 30f)
+                .ShowText(subtitle)
+                .EndText()
+                .RestoreState();
+        }
+
+        canvas.Release();
+    }
+
+    /// <summary>Ô thứ <paramref name="slot"/> căn giữa ngay dưới cột ĐẠI DIỆN BÊN A (cột trái) hoặc ĐẠI DIỆN BÊN B (cột phải).</summary>
     private static (int Page, Rectangle Box) SlotBelowHeader(SignatureHeaderPosition header, int slot)
     {
-        float x = PageLeftMargin + ((slot % 2) * (SlotWidth + 25f));
-        float top = header.BaselineY - 10f - ((slot / 2) * (SlotHeight + SlotGap));
+        float columnWidth = PrintableWidth / 2f;
+        int col = slot % 2;
+        float columnCenterX = PageLeftMargin + (col * columnWidth) + (columnWidth / 2f);
+        float x = columnCenterX - (SlotWidth / 2f);
+        float top = header.BaselineY - PartyHeaderOffset - ((slot / 2) * (SlotHeight + SlotGap));
         return (header.Page, new Rectangle(x, Math.Max(top - SlotHeight, 25f), SlotWidth, SlotHeight));
     }
 
@@ -181,21 +273,26 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
         {
             PdfFont font = VietnamesePdfFontProvider.CreateFont();
 
-            // PDF do hệ thống dựng có tiêu đề khu vực ký: đặt chữ ký ngay dưới đó thay vì tin tọa độ giao diện, vì giao diện
-            // tính trên bản xem trước HTML nên lệch với chỗ chữ thật nằm trong PDF. PDF tải lên không có tiêu đề này thì dùng
-            // tọa độ người dùng đã đặt.
+            // PDF do hệ thống dựng có tiêu đề khu vực ký: đặt chữ ký ngay dưới cột ĐẠI DIỆN BÊN A / B thay vì tin tọa độ
+            // giao diện, vì giao diện tính trên bản xem trước HTML nên lệch với chỗ chữ thật nằm trong PDF. PDF tải lên
+            // không có tiêu đề này thì dùng tọa độ người dùng đã đặt.
             SignatureHeaderPosition? header = FindSignatureHeader(pdf);
+            if (header is not null && !header.HasPartyColumns)
+            {
+                DrawPartyColumnHeaders(pdf, font, header);
+            }
+
             int slot = 0;
             foreach (SignatureStamp stamp in stamps.Where(s => s.Width > 0 && s.Height > 0))
             {
                 if (header is null)
                 {
-                    DrawStamp(pdf, font, stamp, stamp.PageNumber, ScaleToPage(pdf, stamp));
+                    DrawStamp(pdf, font, stamp, stamp.PageNumber, ScaleToPage(pdf, stamp), showSignerNameBelow: false);
                 }
                 else
                 {
                     (int page, Rectangle box) = SlotBelowHeader(header, slot++);
-                    DrawStamp(pdf, font, stamp, page, box);
+                    DrawStamp(pdf, font, stamp, page, box, showSignerNameBelow: true);
                 }
             }
         }
@@ -211,20 +308,34 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
         return new Rectangle(size.GetLeft() + (stamp.X * sx), size.GetBottom() + (stamp.Y * sy), stamp.Width * sx, stamp.Height * sy);
     }
 
-    private static void DrawStamp(PdfDocument pdf, PdfFont font, SignatureStamp stamp, int pageNumber, Rectangle box)
+    private static void DrawStamp(
+        PdfDocument pdf,
+        PdfFont font,
+        SignatureStamp stamp,
+        int pageNumber,
+        Rectangle box,
+        bool showSignerNameBelow)
     {
         // Người điều phối giữ ô cho bên đối tác nên số trang có thể vượt tài liệu: kẹp vào trang cuối thay vì ném lỗi.
         PdfPage page = pdf.GetPage(Math.Clamp(pageNumber, 1, pdf.GetNumberOfPages()));
 
         PdfCanvas canvas = new(page);
-        const float captionHeight = 9f;
+        const float captionHeight = 10f;
         if (stamp.SignaturePng is not null)
         {
             try
             {
                 ImageData image = ImageDataFactory.Create(stamp.SignaturePng);
-                Rectangle imageBox = new(box.GetX(), box.GetY() + captionHeight, box.GetWidth(), Math.Max(box.GetHeight() - captionHeight, 1));
-                canvas.AddImageFittedIntoRectangle(image, imageBox, false);
+                float availW = Math.Max(box.GetWidth() - 10f, 1f);
+                float availH = Math.Max(box.GetHeight() - captionHeight - 2f, 1f);
+                float imgW = Math.Max(image.GetWidth(), 1f);
+                float imgH = Math.Max(image.GetHeight(), 1f);
+                float scale = Math.Min(availW / imgW, availH / imgH);
+                float drawW = imgW * scale;
+                float drawH = imgH * scale;
+                float drawX = box.GetX() + ((box.GetWidth() - drawW) / 2f);
+                float drawY = box.GetY() + captionHeight + ((availH - drawH) / 2f);
+                canvas.AddImageFittedIntoRectangle(image, new Rectangle(drawX, drawY, drawW, drawH), false);
             }
             catch (Exception)
             {
@@ -233,18 +344,46 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
         }
 
         string signedAt = stamp.SignedAt.ToOffset(VietnamOffset).ToString("dd/MM/yyyy HH:mm");
+        string caption = $"Đã ký điện tử: {stamp.SignerName} · {signedAt}";
+        const float captionFontSize = 6.5f;
+        float captionWidth = font.GetWidth(caption, captionFontSize);
+        float captionX = box.GetX() + Math.Max(2f, (box.GetWidth() - captionWidth) / 2f);
+
         canvas.SaveState()
             .SetStrokeColor(PrimaryBlue)
-            .SetLineWidth(0.5f)
+            .SetLineWidth(0.4f)
+            .SetLineDash(3f, 2f, 0f)
             .Rectangle(box.GetX(), box.GetY(), box.GetWidth(), box.GetHeight())
             .Stroke()
             .BeginText()
-            .SetFontAndSize(font, 6.5f)
+            .SetFontAndSize(font, captionFontSize)
             .SetFillColor(TextMuted)
-            .MoveText(box.GetX() + 2, box.GetY() + 2)
-            .ShowText($"Đã ký điện tử: {stamp.SignerName} · {signedAt}")
+            .MoveText(captionX, box.GetY() + 2.5f)
+            .ShowText(caption)
             .EndText()
             .RestoreState();
+
+        if (showSignerNameBelow && !string.IsNullOrWhiteSpace(stamp.SignerName))
+        {
+            string fullName = stamp.SignerName.Trim();
+            const float nameFontSize = 10f;
+            float nameWidth = font.GetWidth(fullName, nameFontSize);
+            float nameX = box.GetX() + Math.Max(0f, (box.GetWidth() - nameWidth) / 2f);
+            float nameY = Math.Max(box.GetY() - 13.5f, 10f);
+
+            canvas.SaveState()
+                .BeginText()
+                .SetFontAndSize(font, nameFontSize)
+                .SetFillColor(TextDark)
+                .SetStrokeColor(TextDark)
+                .SetLineWidth(0.28f)
+                .SetTextRenderingMode(PdfCanvasConstants.TextRenderingMode.FILL_STROKE)
+                .MoveText(nameX, nameY)
+                .ShowText(fullName)
+                .EndText()
+                .RestoreState();
+        }
+
         canvas.Release();
     }
 

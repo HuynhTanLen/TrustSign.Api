@@ -65,11 +65,15 @@ public sealed class SignaturePlacementTests
 
         List<TextAt> text = AllText(signed);
         TextAt header = text.Last(t => t.Text.Contains("XÁC NHẬN CHỮ KÝ", StringComparison.Ordinal));
+        Assert.Contains(text, t => t.Page == header.Page && t.Text.Contains("ĐẠI DIỆN BÊN A", StringComparison.Ordinal));
+        Assert.Contains(text, t => t.Page == header.Page && t.Text.Contains("ĐẠI DIỆN BÊN B", StringComparison.Ordinal));
         foreach (string name in new[] { "Ký Một", "Ký Hai", "Ký Ba" })
         {
             TextAt caption = text.Single(t => t.Text.Contains($"Đã ký điện tử: {name}", StringComparison.Ordinal));
+            TextAt fullNameBelow = text.Single(t => t.Text == name);
             Assert.Equal(header.Page, caption.Page);
             Assert.True(caption.Y < header.Y, $"{name}: chú thích ở {caption.Y} phải thấp hơn tiêu đề ở {header.Y}");
+            Assert.True(fullNameBelow.Y < caption.Y, $"{name}: họ tên đầy đủ ở {fullNameBelow.Y} phải nằm dưới khung ký ở {caption.Y}");
             Assert.True(caption.Y >= 20, $"{name}: chú thích ở {caption.Y} không được tràn khỏi đáy trang");
         }
 
