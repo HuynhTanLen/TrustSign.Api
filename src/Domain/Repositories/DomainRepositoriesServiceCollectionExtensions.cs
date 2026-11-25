@@ -4,10 +4,12 @@ using TrustSign.Domain.IRepositories;
 using TrustSign.Domain.IRepositories.Audit;
 using TrustSign.Domain.IRepositories.Contracts;
 using TrustSign.Domain.IRepositories.Identity;
+using TrustSign.Domain.IRepositories.Pki;
 using TrustSign.Domain.IRepositories.Subscriptions;
 using TrustSign.Domain.Repositories.Audit;
 using TrustSign.Domain.Repositories.Contracts;
 using TrustSign.Domain.Repositories.Identity;
+using TrustSign.Domain.Repositories.Pki;
 using TrustSign.Domain.Repositories.Subscriptions;
 
 namespace TrustSign.Domain.Repositories;
@@ -41,6 +43,9 @@ public static class DomainRepositoriesServiceCollectionExtensions
 
         // Audit
         services.AddScoped<IAuditRepository, EfAuditRepository>();
+
+        // Pki
+        services.AddScoped<IPkiRepository, EfPkiRepository>();
 
         services.AddScoped<IUnitOfWork, EfUnitOfWork>();
 

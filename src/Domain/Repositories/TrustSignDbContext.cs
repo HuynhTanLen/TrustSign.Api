@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using TrustSign.Domain.Entities.Audit;
 using TrustSign.Domain.Entities.Contracts;
 using TrustSign.Domain.Entities.Identity;
+using TrustSign.Domain.Entities.Pki;
 using TrustSign.Domain.Entities.Subscriptions;
 
 namespace TrustSign.Domain.Repositories;
@@ -32,6 +33,9 @@ public sealed class TrustSignDbContext(DbContextOptions<TrustSignDbContext> opti
     public DbSet<ContractSigner> ContractSigners => Set<ContractSigner>();
 
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+
+    public DbSet<CertificateAuthority> CertificateAuthorities => Set<CertificateAuthority>();
+    public DbSet<IssuedCertificate> IssuedCertificates => Set<IssuedCertificate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(TrustSignDbContext).Assembly);

@@ -4,6 +4,7 @@ using TrustSign.Api.Http;
 using TrustSign.Api.Security;
 using TrustSign.Application.Modules.Identity;
 using TrustSign.Application.Modules.Media;
+using TrustSign.Application.Modules.Pki;
 using TrustSign.Common;
 using TrustSign.Common.Errors;
 
@@ -13,7 +14,7 @@ namespace TrustSign.Api.Controllers.Identity;
 [ApiController]
 [Route("api/admin")]
 [Authorize(Roles = "Admin")]
-public sealed class AdminController(IAdminService admin, ITenantVerificationService verification) : ControllerBase
+public sealed class AdminController(IAdminService admin, ITenantVerificationService verification, IPkiService pki) : ControllerBase
 {
     [HttpPost("tenants/{id:guid}/verification/approve")]
     public Task<IActionResult> ApproveVerification(Guid id, CancellationToken cancel) =>
@@ -69,6 +70,11 @@ public sealed class AdminController(IAdminService admin, ITenantVerificationServ
     [HttpPost("users/{id:guid}/unlock")]
     public Task<IActionResult> UnlockUser(Guid id, CancellationToken cancel) =>
         AsAdminAsync(adminId => admin.UnlockUserAsync(adminId, id, cancel));
+
+    /// <summary>Thu hồi chứng thư của một lượt ký (F14); trang xác minh và chi tiết hợp đồng sẽ báo chữ ký không còn hợp lệ.</summary>
+    [HttpPost("certificates/{serial}/revoke")]
+    public Task<IActionResult> RevokeCertificate(string serial, [FromBody] AdminRejectVerificationRequestDto request, CancellationToken cancel) =>
+        AsAdminAsync(adminId => pki.RevokeAsync(adminId, serial, request.Reason ?? string.Empty, cancel));
 
     private IActionResult ToActionResult<T>(Result<T> result) =>
         result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error);

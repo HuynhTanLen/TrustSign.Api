@@ -54,8 +54,11 @@ public sealed class Contract
 
     public long FileSizeBytes { get; private set; }
 
-    /// <summary>Khóa của bản PDF đã đóng chữ ký (dựng lại từ bản gốc sau mỗi lượt ký); chỉ có file này khi <see cref="HasSignedFile"/>.</summary>
+    /// <summary>Khóa của bản PDF đã ký số mới nhất (bằng revision của lượt ký gần nhất); chỉ có file này khi <see cref="HasSignedFile"/>.</summary>
     public string SignedStorageKey => $"tenants/{TenantId:D}/contracts/{Id:D}/signed.pdf";
+
+    /// <summary>Bản PDF sau lượt ký số thứ <paramref name="revision"/> (đếm từ 1); lượt sau nối tiếp vào đúng bản này.</summary>
+    public string SignedRevisionKey(int revision) => $"tenants/{TenantId:D}/contracts/{Id:D}/signed/{revision}.pdf";
 
     /// <summary>Đã có bản PDF mang chữ ký: mã băm hiện hành khác mã băm bản gốc.</summary>
     public bool HasSignedFile => !string.Equals(CurrentFileHash, OriginalFileHash, StringComparison.Ordinal);

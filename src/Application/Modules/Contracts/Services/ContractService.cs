@@ -7,6 +7,7 @@ using TrustSign.Application.Modules.Audit;
 using TrustSign.Application.Modules.Identity;
 using TrustSign.Application.Modules.Media;
 using TrustSign.Application.Modules.Notifications;
+using TrustSign.Application.Modules.Pki;
 using TrustSign.Application.Modules.Subscriptions;
 using TrustSign.Common;
 using TrustSign.Common.Enums;
@@ -34,6 +35,8 @@ internal sealed class ContractService(
     IEmailSender emailSender,
     IAuditLogger audit,
     IOptions<SmtpOptions> smtpOptions,
+    ISigningCertificateProvider certificates,
+    IPdfSignatureVerifier signatureVerifier,
     TimeProvider timeProvider,
     ILogger<ContractService> logger) : IContractService
 {
@@ -139,7 +142,7 @@ internal sealed class ContractService(
             summary.DueAt,
             summary.CurrentSigner,
             signerDtos,
-            Signatures: [],
+            await ReadSignaturesAsync(contract, cancel),
             events,
             documentUrl);
     }
@@ -384,8 +387,9 @@ internal sealed class ContractService(
     }
 
     /// <summary>
-    /// Dựng lại bản PDF từ bản gốc kèm chữ ký của mọi người đã ký , lưu thành signed.pdf
-    /// và ghi mã băm mới vào hợp đồng. Dựng lại toàn bộ thay vì chồng thêm nên ký lại sau lỗi không bị đóng hai lần.
+    /// Nối chữ ký PAdES của người vừa ký vào bản PDF của lượt trước, lưu thành revision riêng và thành signed.pdf,
+    /// rồi ghi mã băm mới vào hợp đồng. Ký lại sau lỗi đọc lại đúng revision trước nên chỉ ghi đè revision này,
+    /// không thêm chữ ký thứ hai cho cùng một người (TC07).
     /// </summary>
     private async Task<Result> WriteSignedPdfAsync(
         Contract contract,
@@ -394,38 +398,74 @@ internal sealed class ContractService(
         DateTimeOffset now,
         CancellationToken cancel)
     {
-        byte[]? original = await fileStorage.ReadAsync(contract.StorageKey, cancel);
-        if (original is null)
+        // Người duyệt không ký số: file giữ nguyên, lượt duyệt đã nằm trong nhật ký hash-chain.
+        if (current.Role != RecipientRole.Signer)
         {
-            return ContractErrors.ContractNotFound;
+            return Result.Success();
         }
 
-        // Chỉ người ký có ô và ảnh; người điều phối giữ ô cho người ký bên đối tác nên không vẽ thêm lần nữa.
-        List<SignatureStamp> stamps = [];
-        foreach (ContractSigner s in contract.Signers
-                     .Where(s => s.Status == SignerStatus.Signed && s.Role == RecipientRole.Signer)
-                     .OrderBy(s => s.SignOrder))
+        List<ContractSigner> signedBefore = contract.Signers
+            .Where(s => s.Role == RecipientRole.Signer && s.Status == SignerStatus.Signed && s.Id != current.Id)
+            .ToList();
+        int revision = signedBefore.Count + 1;
+        int slot = signedBefore.Count(s => s.BoxWidth > 0 && s.BoxHeight > 0);
+
+        byte[]? previous = revision > 1
+            ? await fileStorage.ReadAsync(contract.SignedRevisionKey(revision - 1), cancel)
+            : null;
+        if (previous is null)
         {
-            byte[]? png = s.Id == current.Id
-                ? currentPng
-                : s.SignatureStorageKey is null ? null : await fileStorage.ReadAsync(s.SignatureStorageKey, cancel);
-            stamps.Add(new SignatureStamp(s.PageNumber, s.BoxX, s.BoxY, s.BoxWidth, s.BoxHeight, s.FullName, s.SignedAt ?? now, png));
+            byte[]? original = await fileStorage.ReadAsync(contract.StorageKey, cancel);
+            if (original is null)
+            {
+                return ContractErrors.ContractNotFound;
+            }
+
+            previous = pdfGenerator.PrepareForSigning(original);
         }
 
         byte[] output;
         try
         {
-            output = pdfGenerator.ApplySignatures(original, stamps);
+            SigningCredential credential = await certificates.IssueAsync(
+                new SignerSubject(current.FullName, current.Email, current.Organization, contract.TenantId, contract.Id, current.Id),
+                cancel);
+            SignatureStamp stamp = new(
+                current.PageNumber,
+                current.BoxX,
+                current.BoxY,
+                current.BoxWidth,
+                current.BoxHeight,
+                current.FullName,
+                current.SignedAt ?? now,
+                currentPng);
+            output = pdfGenerator.SignPades(
+                previous,
+                new PadesSignRequest(stamp, slot, $"Signature{current.SignOrder}", credential, $"Ký hợp đồng {contract.Code}"));
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Không đóng được chữ ký lên PDF của hợp đồng {ContractCode}", contract.Code);
+            logger.LogError(ex, "Không ký số được PDF của hợp đồng {ContractCode}", contract.Code);
             return ContractErrors.SignedPdfFailed;
         }
 
+        await fileStorage.SaveAsync(contract.SignedRevisionKey(revision), output, cancel);
         await fileStorage.SaveAsync(contract.SignedStorageKey, output, cancel);
         contract.RecordSignedFile(Convert.ToHexStringLower(SHA256.HashData(output)));
         return Result.Success();
+    }
+
+    /// <summary>Chữ ký PAdES đọc từ bản đã ký hiện hành (F10, F12); chưa ai ký thì rỗng.</summary>
+    private async Task<IReadOnlyList<ContractSignatureDto>> ReadSignaturesAsync(Contract contract, CancellationToken cancel)
+    {
+        if (!contract.HasSignedFile || await fileStorage.ReadAsync(contract.SignedStorageKey, cancel) is not { } signed)
+        {
+            return [];
+        }
+
+        return (await signatureVerifier.InspectAsync(signed, cancel))
+            .Select(s => new ContractSignatureDto(s.SignerName, s.SignerEmail ?? string.Empty, s.Issuer, s.SerialNumber, s.SignedAt, null, s.Valid))
+            .ToList();
     }
 
     public async Task<Result> ProcessSignOrApproveAsync(

@@ -35,6 +35,7 @@ public sealed class ContractFlowTests : IDisposable
     private readonly ToggleIdentityChecker _identity = new();
     private readonly ToggleTenantChecker _tenantVerified = new();
     private readonly InMemoryAuditLogger _audit;
+    private readonly TestPki _pki;
 
     // Đủ để qua kiểm tra chữ ký PNG: 8 byte đầu là magic bytes của PNG.
     // PNG 1x1 thật: server đóng chữ ký lên PDF nên chỉ đúng vài byte đầu là chưa đủ.
@@ -70,6 +71,7 @@ public sealed class ContractFlowTests : IDisposable
 
         _fileStorage = new LocalMediaStorage(storageOptions);
         _audit = new InMemoryAuditLogger(_clock);
+        _pki = new TestPki(_clock);
         _templateService = new TemplateService(_store, _store, _clock);
         _contractService = new ContractService(
             _store,
@@ -85,6 +87,8 @@ public sealed class ContractFlowTests : IDisposable
             _emails,
             _audit,
             smtpOptions,
+            _pki.Certificates,
+            _pki.Verifier,
             _clock,
             NullLogger<ContractService>.Instance);
 
@@ -455,7 +459,7 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
-    public async Task Each_signature_is_stamped_onto_a_rebuilt_pdf_and_the_page_count_never_changes()
+    public async Task Each_signature_is_appended_as_a_pades_revision_and_earlier_signatures_stay_valid()
     {
         byte[] original = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-STAMP", "Nội dung", _clock.GetUtcNow());
         Guid contractId = (await _contractService.UploadDraftAsync(
@@ -478,18 +482,23 @@ public sealed class ContractFlowTests : IDisposable
         Assert.True(contract.HasSignedFile);
         byte[] afterFirst = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(afterFirst)), contract.CurrentFileHash);
-        Assert.Equal(1, ImagesOnPage(afterFirst, 1));
         Assert.Equal(PagesOf(original), PagesOf(afterFirst));
+        Assert.True(Assert.Single(await _pki.Verifier.InspectAsync(afterFirst, Cancel)).Valid);
 
         Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, Cancel)).IsSuccess);
 
         byte[] final = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
-        Assert.Equal(2, ImagesOnPage(final, 1));
         Assert.Equal(PagesOf(original), PagesOf(final));
-        string page = TextOfPage(final, 1);
-        Assert.Contains("Ký Một", page);
-        Assert.Contains("Ký Hai", page);
-        Assert.True(final.Length > afterFirst.Length);
+        // Revision 2 nối sau revision 1: file sau là file trước cộng thêm phần đuôi, nên chữ ký Một vẫn còn hiệu lực.
+        Assert.Equal(afterFirst, final[..afterFirst.Length]);
+        IReadOnlyList<TrustSign.Application.Modules.Pki.PdfSignatureInfo> signatures = await _pki.Verifier.InspectAsync(final, Cancel);
+        Assert.Equal(["Ký Một", "Ký Hai"], signatures.Select(x => x.SignerName));
+        Assert.All(signatures, x => Assert.True(x.Valid));
+        Assert.Equal(2, _pki.Repository.Issued.Count);
+
+        ContractDetailDto shown = (await _contractService.GetByIdAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, Cancel)).Value;
+        Assert.Equal(["k1@a.vn", "k2@b.vn"], shown.Signatures.Select(x => x.SignerEmail));
+        Assert.All(shown.Signatures, x => Assert.True(x.Valid));
 
         // Bản gốc và mã băm gốc không bao giờ đổi; người xem tài liệu qua liên kết nhận bản đã ký.
         Assert.Equal(originalHash, contract.OriginalFileHash);
@@ -533,17 +542,7 @@ public sealed class ContractFlowTests : IDisposable
         return doc.GetNumberOfPages();
     }
 
-    private static int ImagesOnPage(byte[] pdf, int page)
-    {
-        using iText.Kernel.Pdf.PdfDocument doc = new(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        return doc.GetPage(page).GetResources().GetResourceNames(iText.Kernel.Pdf.PdfName.XObject).Count;
-    }
 
-    private static string TextOfPage(byte[] pdf, int page)
-    {
-        using iText.Kernel.Pdf.PdfDocument doc = new(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        return iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(doc.GetPage(page));
-    }
 
     [Fact]
     public async Task Completion_email_goes_once_to_a_person_who_is_both_creator_and_signer()
