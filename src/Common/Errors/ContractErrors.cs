@@ -79,5 +79,5 @@ public static class ContractErrors
         Error.Validation("Contract.NotCoordinator", "Người nhận này không có quyền điều phối.");
 
     public static readonly Error InvalidCoordination =
-        Error.Validation("Contract.InvalidCoordination", "Cần khai báo đúng một người ký, có thể thêm người duyệt hoặc Cc; tổng số người nhận của hợp đồng tối đa 5.");
+        Error.Validation("Contract.InvalidCoordination", "Cần khai báo đúng một người ký bên đối tác (người này vừa duyệt vừa ký); tổng số người nhận của hợp đồng tối đa 5.");
 }

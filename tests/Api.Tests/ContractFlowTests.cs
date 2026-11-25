@@ -816,20 +816,19 @@ public sealed class ContractFlowTests : IDisposable
 
         Guid coordinatorId = contract.Signers.Single(s => s.Role == RecipientRole.Coordinator).Id;
         IReadOnlyList<SetSignerItemDto> partySide = [
-            new SetSignerItemDto("Pháp chế B", "lan@b.vn", Role: RecipientRole.Approver),
             new SetSignerItemDto("Giám đốc B", "minh@b.vn", Role: RecipientRole.Signer),
         ];
         Assert.True((await _contractService.CoordinateAsync(contractId, coordinatorId, partySide, Cancel)).IsSuccess);
-        Assert.Equal("lan@b.vn", _emails.LastSent!.To);
-        Assert.Contains("Mời duyệt", _emails.LastSent.Subject);
+        Assert.Equal("minh@b.vn", _emails.LastSent!.To);
+        Assert.Contains("Mời ký", _emails.LastSent.Subject);
 
         // Gửi lại lần hai (mất phản hồi) không chèn thêm người.
         Assert.True((await _contractService.CoordinateAsync(contractId, coordinatorId, partySide, Cancel)).IsSuccess);
-        Assert.Equal(4, contract.Signers.Count);
+        Assert.Equal(3, contract.Signers.Count);
 
         Result<ContractDetailDto> detail = await _contractService.GetByIdAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, Cancel);
         Assert.Equal(["Khởi tạo hợp đồng nháp", "Gửi hợp đồng đi ký", "Ký hợp đồng", "Điều phối người ký"], detail.Value.Events.Select(e => e.Title));
-        Assert.Equal(["Signer", "Coordinator", "Approver", "Signer"], detail.Value.Signers.Select(s => s.Role));
+        Assert.Equal(["Signer", "Coordinator", "Signer"], detail.Value.Signers.Select(s => s.Role));
     }
 
     [Fact]

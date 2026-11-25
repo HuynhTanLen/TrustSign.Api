@@ -314,11 +314,11 @@ public sealed class Contract
             return ContractErrors.NotSignerTurn;
         }
 
+        // Bên đối tác chỉ có một lượt: một người vừa duyệt vừa ký (người cấp cao nhất của họ).
         if (recipients is null ||
-            recipients.Count == 0 ||
-            _signers.Count + recipients.Count > MaxSigners ||
-            recipients.Count(r => r.Role == RecipientRole.Signer) != 1 ||
-            recipients.Any(r => r.Role == RecipientRole.Coordinator))
+            recipients.Count != 1 ||
+            recipients[0].Role != RecipientRole.Signer ||
+            _signers.Count + 1 > MaxSigners)
         {
             return ContractErrors.InvalidCoordination;
         }

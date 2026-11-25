@@ -152,21 +152,19 @@ public sealed class ContractStateMachineTests
         Guid coordinatorId = SignerAt(c, 2);
 
         Result result = c.Coordinate(coordinatorId, [
-            new ContractSignerSpec("Pháp chế B", "lan@b.vn", Role: RecipientRole.Approver),
             new ContractSignerSpec("Giám đốc B", "minh@b.vn", Role: RecipientRole.Signer),
         ], Now);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(
-            [("gd@a.vn", SignerStatus.Signed), ("tu@b.vn", SignerStatus.Signed), ("lan@b.vn", SignerStatus.Current), ("minh@b.vn", SignerStatus.Waiting), ("kt@a.vn", SignerStatus.Waiting)],
+            [("gd@a.vn", SignerStatus.Signed), ("tu@b.vn", SignerStatus.Signed), ("minh@b.vn", SignerStatus.Current), ("kt@a.vn", SignerStatus.Waiting)],
             c.Signers.OrderBy(s => s.SignOrder).Select(s => (s.Email, s.Status)));
-        Assert.Equal([1, 2, 3, 4, 5], c.Signers.OrderBy(s => s.SignOrder).Select(s => s.SignOrder));
+        Assert.Equal([1, 2, 3, 4], c.Signers.OrderBy(s => s.SignOrder).Select(s => s.SignOrder));
 
         ContractSigner signerB = c.Signers.Single(s => s.Email == "minh@b.vn");
         Assert.Equal((2, 300f, 80f, 170f, 50f), (signerB.PageNumber, signerB.BoxX, signerB.BoxY, signerB.BoxWidth, signerB.BoxHeight));
 
         Assert.True(c.SignOrApproveCurrent(SignerAt(c, 3), Now).IsSuccess);
-        Assert.True(c.SignOrApproveCurrent(SignerAt(c, 4), Now).IsSuccess);
         Assert.Equal(ContractStatus.Completed, c.Status);
     }
 
@@ -181,10 +179,9 @@ public sealed class ContractStateMachineTests
         Assert.Equal(ContractErrors.InvalidCoordination, c.Coordinate(coordinatorId, [new ContractSignerSpec("K1", "k1@b.vn"), new ContractSignerSpec("K2", "k2@b.vn")], Now).Error);
         Assert.Equal(ContractErrors.InvalidCoordination, c.Coordinate(coordinatorId, [new ContractSignerSpec("Đ", "d@b.vn", Role: RecipientRole.Coordinator), new ContractSignerSpec("K", "k@b.vn")], Now).Error);
         Assert.Equal(ContractErrors.InvalidSignerEmail(3), c.Coordinate(coordinatorId, [new ContractSignerSpec("K", "sai-email")], Now).Error);
-        // Vượt tối đa 5 người nhận (đang có 3).
+        // Bên đối tác chỉ một lượt: không khai thêm người duyệt riêng.
         Assert.Equal(ContractErrors.InvalidCoordination, c.Coordinate(coordinatorId, [
-            new ContractSignerSpec("D1", "d1@b.vn", Role: RecipientRole.Approver),
-            new ContractSignerSpec("D2", "d2@b.vn", Role: RecipientRole.Approver),
+            new ContractSignerSpec("D", "d@b.vn", Role: RecipientRole.Approver),
             new ContractSignerSpec("K", "k@b.vn"),
         ], Now).Error);
 
