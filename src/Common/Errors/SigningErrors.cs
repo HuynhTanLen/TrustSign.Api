@@ -9,6 +9,15 @@ public static class SigningErrors
     public static readonly Error OtpRequired =
         Error.Validation("Signing.OtpRequired", "Vui lòng xác thực mã OTP trước khi ký.");
 
+    public static readonly Error SavedSignatureNotFound =
+        Error.NotFound("Signing.SavedSignatureNotFound", "Không tìm thấy chữ ký mẫu.");
+
+    public static readonly Error SavedSignatureLabelInvalid =
+        Error.Validation("Signing.SavedSignatureLabelInvalid", "Tên chữ ký mẫu không được để trống và tối đa 60 ký tự.");
+
+    public static readonly Error SavedSignatureLimitReached =
+        Error.Conflict("Signing.SavedSignatureLimitReached", "Mỗi tài khoản lưu tối đa 10 chữ ký mẫu. Hãy xóa bớt chữ ký cũ.");
+
     public static readonly Error SignatureImageInvalid =
         Error.Validation("Signing.SignatureImageInvalid", "Vui lòng vẽ chữ ký (ảnh PNG, tối đa 512 KB) trước khi ký.");
 }

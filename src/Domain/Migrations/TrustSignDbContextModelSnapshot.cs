@@ -1048,6 +1048,50 @@ namespace TrustSign.Domain.Migrations
                     b.ToTable("issued_certificates", "pki");
                 });
 
+            modelBuilder.Entity("TrustSign.Domain.Entities.Signing.SavedSignature", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_default");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("label");
+
+                    b.Property<byte[]>("Png")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("png");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_saved_signatures");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_saved_signatures_user_id");
+
+                    b.ToTable("saved_signatures", "signing");
+                });
+
             modelBuilder.Entity("TrustSign.Domain.Entities.Subscriptions.Invoice", b =>
                 {
                     b.Property<Guid>("Id")
