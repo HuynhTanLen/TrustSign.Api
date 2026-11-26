@@ -87,7 +87,8 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
 
                 if (trimmedLine.StartsWith("ĐIỀU ", StringComparison.OrdinalIgnoreCase) ||
                     trimmedLine.StartsWith("I.", StringComparison.OrdinalIgnoreCase) ||
-                    trimmedLine.StartsWith("II.", StringComparison.OrdinalIgnoreCase))
+                    trimmedLine.StartsWith("II.", StringComparison.OrdinalIgnoreCase) ||
+                    trimmedLine.StartsWith("III.", StringComparison.OrdinalIgnoreCase))
                 {
                     p.SimulateBold();
                 }

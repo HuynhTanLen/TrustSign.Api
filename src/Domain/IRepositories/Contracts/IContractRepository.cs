@@ -22,6 +22,9 @@ public interface IContractRepository
     /// <summary>Tìm hợp đồng (kèm người ký) theo ID.</summary>
     Task<Contract?> FindByIdAsync(Guid contractId, CancellationToken cancel);
 
+    /// <summary>Tìm hợp đồng (kèm người ký) theo mã, trong đúng doanh nghiệp <paramref name="tenantId"/> (F12).</summary>
+    Task<Contract?> FindByCodeAsync(Guid tenantId, string code, CancellationToken cancel);
+
     Task<bool> CodeExistsAsync(string code, CancellationToken cancel);
 
     Task AddAsync(Contract contract, CancellationToken cancel);

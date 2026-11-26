@@ -102,6 +102,11 @@ internal sealed class EfInvoiceRepository(TrustSignDbContext db) : IInvoiceRepos
     public Task<Invoice?> FindByCodeAsync(string code, CancellationToken cancel) =>
         db.Invoices.FirstOrDefaultAsync(invoice => invoice.Code == code, cancel);
 
+    public async Task<IReadOnlyList<Invoice>> ListPaidSinceAsync(DateTimeOffset since, CancellationToken cancel) =>
+        await db.Invoices.AsNoTracking()
+            .Where(i => i.Status == InvoiceStatus.Paid && i.PaidAt >= since)
+            .ToListAsync(cancel);
+
     public async Task<IReadOnlyList<Invoice>> ListByTenantAsync(Guid tenantId, CancellationToken cancel) =>
         await db.Invoices
             .AsNoTracking()

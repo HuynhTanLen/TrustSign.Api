@@ -16,6 +16,10 @@ namespace TrustSign.Api.Controllers.Identity;
 [Authorize(Roles = "Admin")]
 public sealed class AdminController(IAdminService admin, ITenantVerificationService verification, IPkiService pki) : ControllerBase
 {
+    /// <summary>Số liệu tổng quan nền tảng (RPT-02).</summary>
+    [HttpGet("stats")]
+    public async Task<IActionResult> Stats(CancellationToken cancel) => Ok(await admin.GetStatsAsync(cancel));
+
     [HttpPost("tenants/{id:guid}/verification/approve")]
     public Task<IActionResult> ApproveVerification(Guid id, CancellationToken cancel) =>
         AsAdminAsync(adminId => verification.ApproveAsync(adminId, id, cancel));

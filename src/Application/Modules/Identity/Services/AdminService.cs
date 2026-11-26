@@ -1,5 +1,7 @@
 using System.Text.Json;
 using TrustSign.Application.Modules.Audit;
+using TrustSign.Application.Modules.Pki;
+using TrustSign.Application.Shared;
 using TrustSign.Common;
 using TrustSign.Common.Enums;
 using TrustSign.Common.Errors;
@@ -19,6 +21,8 @@ internal sealed class AdminService(
     IIdentityVerificationRepository verifications,
     ISubscriptionRepository subscriptions,
     IPlanRepository plans,
+    IInvoiceRepository invoices,
+    IPkiService pki,
     IAuditLogger audit,
     TimeProvider timeProvider) : IAdminService
 {
@@ -35,6 +39,38 @@ internal sealed class AdminService(
     };
 
     private sealed record LockPayload(string? Reason);
+
+    public async Task<AdminStatsDto> GetStatsAsync(CancellationToken cancel)
+    {
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        string thisMonth = ReportMonths.Key(now);
+        IReadOnlyList<AdminTenantListItemDto> tenantList = await ListTenantsAsync(cancel);
+        IReadOnlyList<Invoice> paid = await invoices.ListPaidSinceAsync(ReportMonths.StartOf(12, now), cancel);
+        Dictionary<string, decimal> prices = (await plans.ListAsync(includeInactive: true, cancel))
+            .GroupBy(p => p.Name)
+            .ToDictionary(g => g.Key, g => g.First().Price);
+        Dictionary<string, decimal> revenueByMonth = paid
+            .GroupBy(i => ReportMonths.Key(i.PaidAt!.Value))
+            .ToDictionary(g => g.Key, g => g.Sum(i => i.Amount));
+        (int issued, int revoked) = await pki.CountCertificatesAsync(cancel);
+
+        return new AdminStatsDto(
+            tenantList.Count,
+            tenantList.Count(t => ReportMonths.Key(t.CreatedAt) == thisMonth),
+            revenueByMonth.GetValueOrDefault(thisMonth),
+            paid.Count(i => ReportMonths.Key(i.PaidAt!.Value) == thisMonth),
+            // Chỉ thuê bao còn hiệu lực (dùng thử hoặc đang trả phí), gom theo tên gói.
+            tenantList
+                .Where(t => t.PlanName is not null && t.SubscriptionStatus is not null and not nameof(SubscriptionStatus.Expired))
+                .GroupBy(t => t.PlanName!)
+                .Select(g => new PlanSubscriptionsDto(g.Key, prices.GetValueOrDefault(g.Key), g.Count()))
+                .OrderByDescending(p => p.Count)
+                .ToList(),
+            issued,
+            revoked,
+            ReportMonths.Last(12, now).Select(m => new MonthAmountDto(m, revenueByMonth.GetValueOrDefault(m))).ToList(),
+            tenantList.OrderByDescending(t => t.CreatedAt).Take(5).ToList());
+    }
 
     public async Task<IReadOnlyList<AdminTenantListItemDto>> ListTenantsAsync(CancellationToken cancel) =>
         (await directory.ListTenantsAsync(cancel))

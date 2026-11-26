@@ -51,5 +51,8 @@ internal sealed class InMemoryPkiRepository : IPkiRepository
     public Task<IReadOnlyList<IssuedCertificate>> ListIssuedBySerialsAsync(IReadOnlyCollection<string> serialNumbers, CancellationToken cancel) =>
         Task.FromResult<IReadOnlyList<IssuedCertificate>>(Issued.Where(c => serialNumbers.Contains(c.SerialNumber)).ToList());
 
+    public Task<(int Issued, int Revoked)> CountIssuedAsync(CancellationToken cancel) =>
+        Task.FromResult((Issued.Count, Issued.Count(c => c.IsRevoked)));
+
     public Task SaveChangesAsync(CancellationToken cancel) => Task.CompletedTask;
 }

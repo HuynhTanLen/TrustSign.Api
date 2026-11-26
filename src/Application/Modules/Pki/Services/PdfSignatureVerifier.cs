@@ -43,10 +43,8 @@ internal sealed class PdfSignatureVerifier(
 
         (CaKeyPair root, _) = await authority.GetAsync(cancel);
         List<string> serials = raws.Select(r => r.Cert.SerialNumber.ToString(16)).ToList();
-        HashSet<string> revoked = (await repository.ListIssuedBySerialsAsync(serials, cancel))
-            .Where(c => c.IsRevoked)
-            .Select(c => c.SerialNumber)
-            .ToHashSet(StringComparer.Ordinal);
+        Dictionary<string, IssuedCertificate> issued = (await repository.ListIssuedBySerialsAsync(serials, cancel))
+            .ToDictionary(c => c.SerialNumber, StringComparer.Ordinal);
 
         return raws.Select(r => new PdfSignatureInfo(
                 r.Field,
@@ -58,7 +56,8 @@ internal sealed class PdfSignatureVerifier(
                 r.Covers,
                 r.Integrity,
                 ChainsTo(r.Cert, r.Chain, root.Certificate, r.SignedAt),
-                revoked.Contains(r.Cert.SerialNumber.ToString(16))))
+                issued.GetValueOrDefault(r.Cert.SerialNumber.ToString(16))?.IsRevoked == true,
+                issued.GetValueOrDefault(r.Cert.SerialNumber.ToString(16))?.ContractId))
             .ToList();
     }
 

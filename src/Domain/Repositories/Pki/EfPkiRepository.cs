@@ -25,5 +25,8 @@ internal sealed class EfPkiRepository(TrustSignDbContext db) : IPkiRepository
         CancellationToken cancel) =>
         await db.IssuedCertificates.AsNoTracking().Where(c => serialNumbers.Contains(c.SerialNumber)).ToListAsync(cancel);
 
+    public async Task<(int Issued, int Revoked)> CountIssuedAsync(CancellationToken cancel) =>
+        (await db.IssuedCertificates.CountAsync(cancel), await db.IssuedCertificates.CountAsync(c => c.RevokedAt != null, cancel));
+
     public Task SaveChangesAsync(CancellationToken cancel) => db.SaveChangesAsync(cancel);
 }

@@ -44,7 +44,7 @@ internal sealed class ContractService(
     private const int MaxSignatureBytes = 512 * 1024;
 
     // Nhật ký hash-chain của hợp đồng (F11, AUD-01): mỗi hợp đồng là một chuỗi riêng.
-    private const string AuditResourceType = "Contract";
+    internal const string AuditResourceType = "Contract";
     private static readonly Dictionary<string, string> AuditTitles = new()
     {
         ["contract.created"] = "Khởi tạo hợp đồng nháp",
@@ -887,7 +887,7 @@ internal sealed class ContractService(
     private static bool IsValidPdf(ReadOnlySpan<byte> bytes) =>
         bytes.Length > 5 && bytes.Length <= Contract.MaxPdfSizeBytes && MediaContent.Detect(bytes) == MediaType.Pdf;
 
-    private static ContractListItemDto ToListItemDto(Contract c)
+    internal static ContractListItemDto ToListItemDto(Contract c)
     {
         IReadOnlyList<ContractSigner> ordered = c.Signers.OrderBy(s => s.SignOrder).ToList();
         string partner = ordered.FirstOrDefault()?.FullName ?? "Chưa chọn người ký";
@@ -915,7 +915,7 @@ internal sealed class ContractService(
             new ContractAuditPayload(detail, contract.CurrentFileHash),
             cancel);
 
-    private static ContractEventDto ToEventDto(AuditEvent e)
+    internal static ContractEventDto ToEventDto(AuditEvent e)
     {
         string detail = e.PayloadJson is null
             ? string.Empty

@@ -69,6 +69,11 @@ internal sealed class EfContractRepository(TrustSignDbContext db) : IContractRep
             .Include(c => c.Signers)
             .FirstOrDefaultAsync(c => c.Id == contractId && c.TenantId == tenantId, cancel);
 
+    public Task<Contract?> FindByCodeAsync(Guid tenantId, string code, CancellationToken cancel) =>
+        db.Contracts
+            .Include(c => c.Signers)
+            .FirstOrDefaultAsync(c => c.Code == code && c.TenantId == tenantId, cancel);
+
     public Task<Contract?> FindByIdAsync(Guid contractId, CancellationToken cancel) =>
         db.Contracts
             .Include(c => c.Signers)

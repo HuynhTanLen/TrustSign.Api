@@ -1,6 +1,9 @@
 namespace TrustSign.Application.Modules.Pki;
 
-/// <summary>Một chữ ký PAdES đọc ra từ file PDF và kết quả kiểm của nó.</summary>
+/// <summary>
+/// Một chữ ký PAdES đọc ra từ file PDF và kết quả kiểm của nó. <see cref="ContractId"/> là hợp đồng mà chứng thư
+/// được cấp cho (tra theo số serial), null nếu chứng thư không do CA Chữ Tín cấp.
+/// </summary>
 public sealed record PdfSignatureInfo(
     string FieldName,
     string SignerName,
@@ -11,7 +14,8 @@ public sealed record PdfSignatureInfo(
     bool CoversWholeDocument,
     bool IntegrityValid,
     bool TrustedChain,
-    bool Revoked)
+    bool Revoked,
+    Guid? ContractId)
 {
     /// <summary>Nội dung không bị sửa sau khi ký, chứng thư nối về Root CA của Chữ Tín và chưa bị thu hồi.</summary>
     public bool Valid => IntegrityValid && TrustedChain && !Revoked;

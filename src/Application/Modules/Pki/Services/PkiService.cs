@@ -18,6 +18,9 @@ internal sealed class PkiService(
         return root.Certificate.GetEncoded();
     }
 
+    public Task<(int Issued, int Revoked)> CountCertificatesAsync(CancellationToken cancel) =>
+        repository.CountIssuedAsync(cancel);
+
     public async Task<Result> RevokeAsync(Guid adminId, string serialNumber, string reason, CancellationToken cancel)
     {
         if (string.IsNullOrWhiteSpace(reason))
