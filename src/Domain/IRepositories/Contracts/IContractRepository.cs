@@ -25,6 +25,11 @@ public interface IContractRepository
     /// <summary>Tìm hợp đồng (kèm người ký) theo mã, trong đúng doanh nghiệp <paramref name="tenantId"/> (F12).</summary>
     Task<Contract?> FindByCodeAsync(Guid tenantId, string code, CancellationToken cancel);
 
+    /// <summary>
+    /// Hợp đồng có bản đã ký hiện hành trùng mã băm SHA-256 <paramref name="sha256Hex"/>, ở mọi doanh nghiệp (F12, file ký trước khi có PAdES).
+    /// </summary>
+    Task<Contract?> FindBySignedFileHashAsync(string sha256Hex, CancellationToken cancel);
+
     Task<bool> CodeExistsAsync(string code, CancellationToken cancel);
 
     Task AddAsync(Contract contract, CancellationToken cancel);

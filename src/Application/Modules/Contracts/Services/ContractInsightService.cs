@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using TrustSign.Application.Modules.Audit;
 using TrustSign.Application.Modules.Media;
 using TrustSign.Application.Modules.Pki;
@@ -28,8 +29,16 @@ internal sealed class ContractInsightService(
     {
         IReadOnlyList<PdfSignatureInfo> signatures = await signatureVerifier.InspectAsync(pdf, cancel);
         Guid? contractId = signatures.Select(s => s.ContractId).FirstOrDefault(id => id is not null);
-        Contract? contract = contractId is { } id ? await contracts.FindByIdAsync(id, cancel) : null;
-        return await BuildAsync(contract, signatures, cancel);
+        if (contractId is { } id)
+        {
+            return await BuildAsync(await contracts.FindByIdAsync(id, cancel), signatures, "Signature", cancel);
+        }
+
+        // File không có chữ ký của Chữ Tín (hợp đồng ký trước khi có PAdES): chỉ nhận ra khi trùng từng byte với bản đã ký đã lưu.
+        Contract? byHash = signatures.Count == 0
+            ? await contracts.FindBySignedFileHashAsync(Convert.ToHexStringLower(SHA256.HashData(pdf)), cancel)
+            : null;
+        return await BuildAsync(byHash, signatures, byHash is null ? null : "FileHash", cancel);
     }
 
     public async Task<Result<VerifyResultDto>> VerifyByCodeAsync(Guid tenantId, string code, CancellationToken cancel)
@@ -42,10 +51,14 @@ internal sealed class ContractInsightService(
 
         byte[]? signed = contract.HasSignedFile ? await fileStorage.ReadAsync(contract.SignedStorageKey, cancel) : null;
         IReadOnlyList<PdfSignatureInfo> signatures = signed is null ? [] : await signatureVerifier.InspectAsync(signed, cancel);
-        return await BuildAsync(contract, signatures, cancel);
+        return await BuildAsync(contract, signatures, "Code", cancel);
     }
 
-    private async Task<VerifyResultDto> BuildAsync(Contract? contract, IReadOnlyList<PdfSignatureInfo> signatures, CancellationToken cancel)
+    private async Task<VerifyResultDto> BuildAsync(
+        Contract? contract,
+        IReadOnlyList<PdfSignatureInfo> signatures,
+        string? matchedBy,
+        CancellationToken cancel)
     {
         List<VerifiedSignatureDto> signatureDtos = signatures.Select(s =>
         {
@@ -84,7 +97,7 @@ internal sealed class ContractInsightService(
                         || (signatures.Count > 0 && !signatures[^1].CoversWholeDocument)
                         || events.Any(e => !e.Ok);
 
-        return new VerifyResultDto(tampered ? "Tampered" : "Valid", contract.Code, contract.Title, signatureDtos, events);
+        return new VerifyResultDto(tampered ? "Tampered" : "Valid", contract.Code, contract.Title, signatureDtos, events, matchedBy);
     }
 
     public async Task<TenantStatsDto> GetTenantStatsAsync(Guid tenantId, Guid actorUserId, TenantRole actorRole, CancellationToken cancel)

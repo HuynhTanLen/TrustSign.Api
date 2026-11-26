@@ -500,8 +500,19 @@ public sealed class ContractFlowTests : IDisposable
         Assert.Equal("Tampered", broken.Outcome);
         Assert.Equal(contract.Code, broken.ContractCode);
 
-        // PDF không có chữ ký của Chữ Tín.
+        Assert.Equal("Signature", valid.MatchedBy);
+
+        // PDF không có chữ ký của Chữ Tín và không trùng bản đã ký nào (bản gốc chưa ký không tính).
         Assert.Equal("NotFound", (await insight.VerifyFileAsync(original, Cancel)).Outcome);
+
+        // Hợp đồng ký trước khi có PAdES: file chỉ có hình chữ ký, nhận ra nhờ trùng mã băm bản đã ký đã lưu.
+        byte[] legacy = _pdfGenerator.RenderTemplateToPdf("HĐ cũ", "HD-OLD", "Ký bằng hình, chưa có PAdES.", _clock.GetUtcNow());
+        contract.RecordSignedFile(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(legacy)));
+        VerifyResultDto byHash = await insight.VerifyFileAsync(legacy, Cancel);
+        Assert.Equal(("Valid", "FileHash", contract.Code), (byHash.Outcome, byHash.MatchedBy, byHash.ContractCode));
+        Assert.Empty(byHash.Signatures);
+        legacy[^20] ^= 0x01;
+        Assert.Equal("NotFound", (await insight.VerifyFileAsync(legacy, Cancel)).Outcome);
 
         // Tra theo mã chỉ trong doanh nghiệp sở hữu.
         Assert.Equal("Valid", (await insight.VerifyByCodeAsync(_tenantA, contract.Code.ToLowerInvariant(), Cancel)).Value.Outcome);
@@ -1072,6 +1083,9 @@ public sealed class ContractFlowTests : IDisposable
 
         public Task<Contract?> FindByCodeAsync(Guid tenantId, string code, CancellationToken cancel) =>
             Task.FromResult(_contracts.FirstOrDefault(c => c.TenantId == tenantId && string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase)));
+
+        public Task<Contract?> FindBySignedFileHashAsync(string sha256Hex, CancellationToken cancel) =>
+            Task.FromResult(_contracts.FirstOrDefault(c => c.HasSignedFile && c.CurrentFileHash == sha256Hex));
 
         public Task<bool> CodeExistsAsync(string code, CancellationToken cancel) =>
             Task.FromResult(_contracts.Any(c => string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase)));

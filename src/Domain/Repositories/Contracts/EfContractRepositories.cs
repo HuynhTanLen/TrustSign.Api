@@ -74,6 +74,12 @@ internal sealed class EfContractRepository(TrustSignDbContext db) : IContractRep
             .Include(c => c.Signers)
             .FirstOrDefaultAsync(c => c.Code == code && c.TenantId == tenantId, cancel);
 
+    // shortcut: cột current_file_hash chưa có chỉ mục nên đây là quét cả bảng, đủ cho quy mô khóa luận; thêm chỉ mục khi bảng hợp đồng lớn.
+    public Task<Contract?> FindBySignedFileHashAsync(string sha256Hex, CancellationToken cancel) =>
+        db.Contracts
+            .Include(c => c.Signers)
+            .FirstOrDefaultAsync(c => c.CurrentFileHash == sha256Hex && c.CurrentFileHash != c.OriginalFileHash, cancel);
+
     public Task<Contract?> FindByIdAsync(Guid contractId, CancellationToken cancel) =>
         db.Contracts
             .Include(c => c.Signers)
