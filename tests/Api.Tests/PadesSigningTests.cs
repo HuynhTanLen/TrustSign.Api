@@ -96,6 +96,45 @@ public sealed class PadesSigningTests
         Assert.All(signatures, s => Assert.False(s.IntegrityValid, $"{s.FieldName} phải báo đã bị sửa"));
     }
 
+    [Theory]
+    [InlineData("info", false)]
+    [InlineData("note", true)]
+    [InlineData("draw", true)]
+    public async Task Saving_after_signing_only_counts_as_a_change_when_a_page_looks_different(string edit, bool pagesChanged)
+    {
+        byte[] signed = await TwoPartySignedAsync();
+        using MemoryStream output = new();
+        using (iText.Kernel.Pdf.PdfDocument doc = new(
+                   new iText.Kernel.Pdf.PdfReader(new MemoryStream(signed)),
+                   new iText.Kernel.Pdf.PdfWriter(output),
+                   new iText.Kernel.Pdf.StampingProperties().UseAppendMode()))
+        {
+            iText.Kernel.Pdf.PdfPage page = doc.GetPage(1);
+            if (edit == "info")
+            {
+                // Giống Foxit lưu sau khi highlight rồi xóa: ghi lại trang và thông tin file, không đổi gì nhìn thấy.
+                doc.GetDocumentInfo().SetSubject("Lưu lại sau khi ký");
+                page.SetModified();
+            }
+            else if (edit == "note")
+            {
+                iText.Kernel.Pdf.Annot.PdfTextAnnotation note = new(new iText.Kernel.Geom.Rectangle(100, 600, 20, 20));
+                note.SetContents("Ghi chú thêm");
+                page.AddAnnotation(note);
+            }
+            else
+            {
+                new iText.Kernel.Pdf.Canvas.PdfCanvas(page).Rectangle(100, 600, 200, 20).Fill();
+            }
+        }
+
+        PdfSignatureInfo last = (await _pki.Verifier.InspectAsync(output.ToArray(), Cancel))[^1];
+
+        Assert.True(last.IntegrityValid);
+        Assert.False(last.CoversWholeDocument);
+        Assert.Equal(pagesChanged, last.PagesChangedAfter);
+    }
+
     [Fact]
     public async Task Revoked_certificate_makes_the_signature_invalid()
     {

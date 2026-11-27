@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using iText.Bouncycastle.X509;
 using iText.Commons.Bouncycastle.Cert;
 using iText.Kernel.Pdf;
@@ -21,7 +23,7 @@ internal sealed class PdfSignatureVerifier(
     IPkiRepository repository,
     ILogger<PdfSignatureVerifier> logger) : IPdfSignatureVerifier
 {
-    private sealed record Raw(string Field, X509Certificate Cert, X509Certificate[] Chain, DateTimeOffset SignedAt, bool Covers, bool Integrity);
+    private sealed record Raw(string Field, X509Certificate Cert, X509Certificate[] Chain, DateTimeOffset SignedAt, bool Covers, bool Integrity, bool PagesChanged);
 
     public async Task<IReadOnlyList<PdfSignatureInfo>> InspectAsync(byte[] pdf, CancellationToken cancel)
     {
@@ -57,7 +59,8 @@ internal sealed class PdfSignatureVerifier(
                 r.Integrity,
                 ChainsTo(r.Cert, r.Chain, root.Certificate, r.SignedAt),
                 issued.GetValueOrDefault(r.Cert.SerialNumber.ToString(16))?.IsRevoked == true,
-                issued.GetValueOrDefault(r.Cert.SerialNumber.ToString(16))?.ContractId))
+                issued.GetValueOrDefault(r.Cert.SerialNumber.ToString(16))?.ContractId,
+                r.PagesChanged))
             .ToList();
     }
 
@@ -66,7 +69,8 @@ internal sealed class PdfSignatureVerifier(
         using PdfDocument doc = new(new PdfReader(new MemoryStream(pdf)));
         SignatureUtil util = new(doc);
         List<Raw> result = [];
-        foreach (string name in util.GetSignatureNames())
+        IList<string> names = util.GetSignatureNames();
+        foreach (string name in names)
         {
             PdfPKCS7 pkcs7 = util.ReadSignatureData(name);
             X509Certificate cert = ((X509CertificateBC)pkcs7.GetSigningCertificate()).GetCertificate();
@@ -91,10 +95,92 @@ internal sealed class PdfSignatureVerifier(
                 chain,
                 new DateTimeOffset(DateTime.SpecifyKind(signDate.ToUniversalTime(), DateTimeKind.Utc)),
                 util.SignatureCoversWholeDocument(name),
-                integrity));
+                integrity,
+                name == names[^1] && !util.SignatureCoversWholeDocument(name) && PagesDiffer(util.ExtractRevision(name), doc)));
         }
 
         return result;
+    }
+
+    // shortcut: chỉ so bản lúc ký cuối với bản hiện tại; thay đổi chen giữa hai chữ ký chưa xét, cần khi cho phép ký ngoài hệ thống.
+    private static bool PagesDiffer(Stream signedRevision, PdfDocument current)
+    {
+        try
+        {
+            using PdfDocument signed = new(new PdfReader(signedRevision));
+            return VisibleFingerprint(signed) != VisibleFingerprint(current);
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Mã băm mọi thứ quyết định trang trông ra sao: nội dung, font, ảnh, ghi chú của từng trang và lớp ẩn/hiện.
+    /// So theo giá trị chứ không theo số đối tượng, nên lưu lại mà không đổi gì nhìn thấy được thì mã không đổi.
+    /// </summary>
+    private static string VisibleFingerprint(PdfDocument doc)
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        HashSet<PdfObject> seen = new(ReferenceEqualityComparer.Instance);
+
+        void Write(string text) => hash.AppendData(Encoding.UTF8.GetBytes(text + "\n"));
+
+        void Walk(PdfObject? value)
+        {
+            switch (value)
+            {
+                case null:
+                    Write("null");
+                    break;
+                case PdfDictionary dictionary:
+                    if (!seen.Add(dictionary))
+                    {
+                        Write("seen");
+                        break;
+                    }
+
+                    // /Parent và /P trỏ ngược lên cây trang, đi theo sẽ lan sang cả tài liệu.
+                    foreach (PdfName key in dictionary.KeySet()
+                                 .Where(k => !PdfName.Parent.Equals(k) && !PdfName.P.Equals(k))
+                                 .OrderBy(k => k.GetValue(), StringComparer.Ordinal))
+                    {
+                        Write(key.GetValue());
+                        Walk(dictionary.Get(key));
+                    }
+
+                    if (dictionary is PdfStream stream)
+                    {
+                        hash.AppendData(stream.GetBytes(false) ?? []);
+                    }
+
+                    Write("end");
+                    break;
+                case PdfArray array:
+                    Write("[" + array.Size());
+                    for (int i = 0; i < array.Size(); i++)
+                    {
+                        Walk(array.Get(i));
+                    }
+
+                    break;
+                default:
+                    Write(value.ToString() ?? string.Empty);
+                    break;
+            }
+        }
+
+        Write("pages " + doc.GetNumberOfPages());
+        for (int page = 1; page <= doc.GetNumberOfPages(); page++)
+        {
+            Walk(doc.GetPage(page).GetPdfObject());
+        }
+
+        PdfDictionary catalog = doc.GetCatalog().GetPdfObject();
+        Walk(catalog.Get(PdfName.OCProperties));
+        Walk(catalog.GetAsDictionary(PdfName.AcroForm)?.Get(PdfName.NeedAppearances));
+        return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     /// <summary>Dựng đường chứng thư PKIX từ chứng thư người ký về Root CA nội bộ, tại thời điểm ký.</summary>

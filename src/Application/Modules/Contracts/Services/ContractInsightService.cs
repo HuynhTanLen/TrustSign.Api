@@ -92,12 +92,23 @@ internal sealed class ContractInsightService(
                 AuditEvent.VerifyChain(chain.Take(i + 1).ToList())))
             .ToList();
 
-        // Có thay đổi nối sau chữ ký cuối (không phải chữ ký mới) cũng tính là bị sửa.
+        // Phần nối sau chữ ký cuối chỉ tính là bị sửa khi nó làm trang hiển thị khác đi; còn lại chỉ cảnh báo.
         bool tampered = signatures.Any(s => !s.IntegrityValid || !s.TrustedChain)
-                        || (signatures.Count > 0 && !signatures[^1].CoversWholeDocument)
+                        || (signatures.Count > 0 && signatures[^1].PagesChangedAfter)
                         || events.Any(e => !e.Ok);
+        List<ContractSigner> required = contract.Signers.Where(s => s.Role == RecipientRole.Signer).ToList();
 
-        return new VerifyResultDto(tampered ? "Tampered" : "Valid", contract.Code, contract.Title, signatureDtos, events, matchedBy);
+        return new VerifyResultDto(
+            tampered ? "Tampered" : "Valid",
+            contract.Code,
+            contract.Title,
+            signatureDtos,
+            events,
+            matchedBy,
+            !tampered && signatures.Count > 0 && !signatures[^1].CoversWholeDocument,
+            contract.Status.ToString(),
+            required.Count(s => s.Status == SignerStatus.Signed),
+            required.Count);
     }
 
     public async Task<TenantStatsDto> GetTenantStatsAsync(Guid tenantId, Guid actorUserId, TenantRole actorRole, CancellationToken cancel)

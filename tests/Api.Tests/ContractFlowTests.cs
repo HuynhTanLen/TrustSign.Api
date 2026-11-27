@@ -501,6 +501,8 @@ public sealed class ContractFlowTests : IDisposable
         Assert.Equal(contract.Code, broken.ContractCode);
 
         Assert.Equal("Signature", valid.MatchedBy);
+        Assert.False(valid.ChangedAfterSigning);
+        Assert.Equal(("Completed", 2, 2), (valid.ContractStatus, valid.SignedCount, valid.SignerCount));
 
         // PDF không có chữ ký của Chữ Tín và không trùng bản đã ký nào (bản gốc chưa ký không tính).
         Assert.Equal("NotFound", (await insight.VerifyFileAsync(original, Cancel)).Outcome);
