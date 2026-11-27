@@ -1045,7 +1045,11 @@ internal sealed class ContractService(
     internal static ContractListItemDto ToListItemDto(Contract c)
     {
         IReadOnlyList<ContractSigner> ordered = c.Signers.OrderBy(s => s.SignOrder).ToList();
-        string partner = ordered.FirstOrDefault()?.FullName ?? "Chưa chọn người ký";
+        // Bên A (bên tạo) ký trước nên đối tác là người có ô ký thứ hai; hợp đồng chỉ một người ký thì hiện người đó.
+        List<ContractSigner> boxed = ordered
+            .Where(s => s.Role is RecipientRole.Signer or RecipientRole.Coordinator)
+            .ToList();
+        string partner = (boxed.ElementAtOrDefault(1) ?? boxed.FirstOrDefault())?.FullName ?? "Chưa chọn người ký";
         string? currentSigner = ordered.FirstOrDefault(s => s.Status == SignerStatus.Current)?.FullName;
 
         return new ContractListItemDto(

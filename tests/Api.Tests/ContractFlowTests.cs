@@ -759,6 +759,25 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task List_shows_the_second_signer_as_the_partner()
+    {
+        byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-DT", "Nội dung", _clock.GetUtcNow());
+        await _contractService.UploadDraftAsync(
+            _tenantA, _ownerUserId, "Hợp đồng hai bên", pdf,
+            [
+                new SetSignerItemDto("Người Duyệt", "duyet@chutin.vn", 1, Role: RecipientRole.Approver),
+                new SetSignerItemDto("Đại Diện Bên A", "a@chutin.vn", 2),
+                new SetSignerItemDto("Đối Tác Bên B", "b@partner.vn", 3),
+            ],
+            Cancel);
+
+        Result<IReadOnlyList<ContractListItemDto>> list = await _contractService.ListAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, query: null, status: null, Cancel);
+
+        Assert.Equal("Đối Tác Bên B", Assert.Single(list.Value).Partner);
+    }
+
+    [Fact]
     public async Task Employee_contract_needs_approval_before_it_is_sent()
     {
         _members.All.Add(Membership.Create(_tenantA, _ownerUserId, TenantRole.TenantOwner, _clock.GetUtcNow()));
