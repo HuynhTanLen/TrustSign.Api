@@ -34,6 +34,7 @@ public sealed class ContractFlowTests : IDisposable
     private readonly RecordingEmailSender _emails = new();
     private readonly ToggleIdentityChecker _identity = new();
     private readonly ToggleTenantChecker _tenantVerified = new();
+    private readonly FakeMembers _members = new();
     private readonly InMemoryAuditLogger _audit;
     private readonly TestPki _pki;
 
@@ -77,6 +78,7 @@ public sealed class ContractFlowTests : IDisposable
             _store,
             _store,
             _store,
+            _members,
             _identity,
             _tenantVerified,
             _fileStorage,
@@ -734,6 +736,75 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task Employee_creates_from_one_off_content_without_saving_a_template()
+    {
+        Result<CreatedContractResponseDto> draft = await _contractService.CreateFromTemplateAsync(
+            _tenantA,
+            _employee1Id,
+            new CreateFromTemplateRequestDto(
+                null, "Hợp đồng từ kho mẫu", new Dictionary<string, string> { ["ten"] = "Công ty Sao Mai" },
+                Content: "Bên B của hợp đồng này là {{ten}}."),
+            Cancel);
+
+        Assert.True(draft.IsSuccess);
+        Assert.Null((await _store.FindByIdAsync(_tenantA, draft.Value.ContractId, Cancel))!.TemplateId);
+        Assert.Empty((await _templateService.ListAsync(_tenantA, Cancel)).Value);
+
+        Result<CreatedContractResponseDto> missing = await _contractService.CreateFromTemplateAsync(
+            _tenantA,
+            _employee1Id,
+            new CreateFromTemplateRequestDto(null, "Thiếu biến", null, Content: "Bên B là {{ten}}."),
+            Cancel);
+        Assert.Equal(ContractErrors.MissingTemplateVariable, missing.Error);
+    }
+
+    [Fact]
+    public async Task Employee_contract_needs_approval_before_it_is_sent()
+    {
+        _members.All.Add(Membership.Create(_tenantA, _ownerUserId, TenantRole.TenantOwner, _clock.GetUtcNow()));
+        _members.All.Add(Membership.Create(_tenantA, _employee1Id, TenantRole.Employee, _clock.GetUtcNow()));
+        _members.All.Add(Membership.Create(_tenantA, _employee2Id, TenantRole.Employee, _clock.GetUtcNow()));
+        byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-DUYET", "Nội dung", _clock.GetUtcNow());
+        SetSignerItemDto[] signers = [new("Lê Văn C", "c@partner.vn", 1, PageNumber: 1, BoxX: 60, BoxY: 60, BoxWidth: 150, BoxHeight: 50)];
+        Guid id = (await _contractService.UploadDraftAsync(
+            _tenantA, _employee1Id, "Hợp đồng cần duyệt", pdf, signers, Cancel)).Value.ContractId;
+        var send = new SendContractRequestDto(_clock.GetUtcNow().AddDays(5));
+
+        Result direct = await _contractService.SendForSigningAsync(_tenantA, _employee1Id, TenantRole.Employee, id, send, Cancel);
+        Assert.Equal(ContractErrors.ApprovalRequired, direct.Error);
+
+        Result byOther = await _contractService.SubmitForApprovalAsync(_tenantA, _employee2Id, TenantRole.Employee, id, Cancel);
+        Assert.Equal(IdentityErrors.TenantAccessDenied, byOther.Error);
+
+        Assert.True((await _contractService.SubmitForApprovalAsync(_tenantA, _employee1Id, TenantRole.Employee, id, Cancel)).IsSuccess);
+        Contract contract = (await _store.FindByIdAsync(_tenantA, id, Cancel))!;
+        Assert.Equal(ContractStatus.PendingApproval, contract.Status);
+        Assert.Equal("owner@chutin.vn", Assert.Single(_emails.All).To);
+        Result locked = await _contractService.SetSignersAsync(
+            _tenantA, _employee1Id, TenantRole.Employee, id, new SetSignersRequestDto(signers), Cancel);
+        Assert.Equal(ContractErrors.ContractNotEditable, locked.Error);
+
+        Result selfReturn = await _contractService.ReturnForRevisionAsync(_tenantA, _employee1Id, TenantRole.Employee, id, "Sửa", Cancel);
+        Assert.Equal(IdentityErrors.TenantAccessDenied, selfReturn.Error);
+        Result noReason = await _contractService.ReturnForRevisionAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, id, "  ", Cancel);
+        Assert.Equal(ContractErrors.InvalidReturnReason, noReason.Error);
+
+        Assert.True((await _contractService.ReturnForRevisionAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, id, "Sai email người ký", Cancel)).IsSuccess);
+        Assert.Equal(ContractStatus.Draft, contract.Status);
+        Assert.Equal("nv1@chutin.vn", _emails.LastSent!.To);
+        Assert.Equal(0, _quota.ConsumedCount);
+
+        Assert.True((await _contractService.SubmitForApprovalAsync(_tenantA, _employee1Id, TenantRole.Employee, id, Cancel)).IsSuccess);
+        Assert.True((await _contractService.SendForSigningAsync(
+            _tenantA, _ownerUserId, TenantRole.ContractManager, id, send, Cancel)).IsSuccess);
+        Assert.Equal(ContractStatus.Pending, contract.Status);
+        Assert.Equal(1, _quota.ConsumedCount);
+        Result again = await _contractService.ReturnForRevisionAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, id, "Muộn", Cancel);
+        Assert.Equal(ContractErrors.NotPendingApproval, again.Error);
+    }
+
+    [Fact]
     public async Task Contract_without_signer_role_is_rejected_with_validation_error()
     {
         byte[] validPdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-NOSIGNER", "Nội dung", _clock.GetUtcNow());
@@ -984,6 +1055,28 @@ public sealed class ContractFlowTests : IDisposable
         public bool Verified { get; set; } = true;
 
         public Task<bool> IsVerifiedAsync(Guid tenantId, CancellationToken cancel) => Task.FromResult(Verified);
+    }
+
+    /// <summary>Luồng hợp đồng chỉ đọc danh sách thành viên (để báo người duyệt).</summary>
+    private sealed class FakeMembers : ITenantRepository
+    {
+        public List<Membership> All { get; } = [];
+
+        public Task<IReadOnlyList<Membership>> GetMembersAsync(Guid tenantId, CancellationToken cancel) =>
+            Task.FromResult<IReadOnlyList<Membership>>(All.Where(m => m.TenantId == tenantId).ToList());
+
+        public Task<Tenant?> FindByIdAsync(Guid tenantId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<bool> TaxCodeInUseAsync(string taxCode, Guid exceptTenantId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<IReadOnlyList<UserTenantMembership>> GetUserTenantsAsync(Guid userId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<Membership?> FindMembershipAsync(Guid tenantId, Guid userId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task AddTenantWithOwnerAsync(Tenant tenant, Membership ownerMembership, CancellationToken cancel) => throw new NotSupportedException();
+        public Task AddMembershipAsync(Membership membership, CancellationToken cancel) => throw new NotSupportedException();
+        public void RemoveMembership(Membership membership) => throw new NotSupportedException();
+        public Task<TenantInvitation?> FindInvitationByIdAsync(Guid invitationId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<TenantInvitation?> FindInvitationByTokenHashAsync(string tokenHash, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<IReadOnlyList<TenantInvitation>> GetPendingInvitationsAsync(Guid tenantId, DateTimeOffset now, CancellationToken cancel) => throw new NotSupportedException();
+        public Task AddInvitationAsync(TenantInvitation invitation, CancellationToken cancel) => throw new NotSupportedException();
+        public Task SaveChangesAsync(CancellationToken cancel) => throw new NotSupportedException();
     }
 
     private sealed class InMemoryContractStore :

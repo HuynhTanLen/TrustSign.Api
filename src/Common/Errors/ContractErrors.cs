@@ -52,7 +52,16 @@ public static class ContractErrors
         Error.Conflict("Contract.Expired", "Hợp đồng đã quá hạn ký.");
 
     public static readonly Error ContractCannotCancel =
-        Error.Validation("Contract.CannotCancel", "Chỉ có thể hủy hợp đồng khi đang ở trạng thái Nháp, Chờ ký hoặc Đang ký.");
+        Error.Validation("Contract.CannotCancel", "Chỉ có thể hủy hợp đồng khi đang ở trạng thái Nháp, Chờ duyệt, Chờ ký hoặc Đang ký.");
+
+    public static readonly Error ApprovalRequired =
+        Error.Forbidden("Contract.ApprovalRequired", "Hợp đồng của nhân viên phải được chủ doanh nghiệp hoặc quản lý hợp đồng duyệt trước khi gửi ký.");
+
+    public static readonly Error NotPendingApproval =
+        Error.Conflict("Contract.NotPendingApproval", "Hợp đồng không còn ở trạng thái chờ duyệt.");
+
+    public static readonly Error InvalidReturnReason =
+        Error.Validation("Contract.InvalidReturnReason", "Vui lòng ghi lý do trả lại (tối đa 500 ký tự).");
 
     public static readonly Error DocumentAccessDenied =
         Error.Unauthorized("Contract.DocumentAccessDenied", "Liên kết xem tài liệu không hợp lệ hoặc đã hết hạn.");

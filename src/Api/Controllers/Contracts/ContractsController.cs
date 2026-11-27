@@ -161,6 +161,39 @@ public sealed class ContractsController(IContractService contractService) : Cont
     }
 
     [Authorize(Policy = AuthorizationPolicies.TenantMember)]
+    [HttpPost("{id:guid}/submit")]
+    public async Task<IActionResult> Submit(Guid id, CancellationToken cancel)
+    {
+        if (User.GetTenantId() is not { } tenantId ||
+            User.GetUserId() is not { } userId ||
+            User.GetTenantRole() is not { } role)
+        {
+            return this.ToProblem(IdentityErrors.TenantAccessDenied);
+        }
+
+        Result result = await contractService.SubmitForApprovalAsync(tenantId, userId, role, id, cancel);
+        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.ContractManagerOrOwner)]
+    [HttpPost("{id:guid}/return")]
+    public async Task<IActionResult> Return(
+        Guid id,
+        [FromBody] ReturnContractRequestDto request,
+        CancellationToken cancel)
+    {
+        if (User.GetTenantId() is not { } tenantId ||
+            User.GetUserId() is not { } userId ||
+            User.GetTenantRole() is not { } role)
+        {
+            return this.ToProblem(IdentityErrors.TenantAccessDenied);
+        }
+
+        Result result = await contractService.ReturnForRevisionAsync(tenantId, userId, role, id, request.Reason, cancel);
+        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.TenantMember)]
     [HttpPost("{id:guid}/remind")]
     public async Task<IActionResult> Remind(Guid id, CancellationToken cancel)
     {
