@@ -237,9 +237,10 @@ internal sealed class ContractService(
             return ContractErrors.InvalidContractTitle;
         }
 
-        if (pdfBytes.IsEmpty || !IsValidPdf(pdfBytes.Span))
+        Result check = await CheckUploadAsync(pdfBytes, cancel);
+        if (check.IsFailure)
         {
-            return ContractErrors.InvalidPdfFile;
+            return check.Error;
         }
 
         DateTimeOffset now = timeProvider.GetUtcNow();
@@ -255,6 +256,27 @@ internal sealed class ContractService(
             signers,
             now,
             cancel);
+    }
+
+    public async Task<Result> CheckUploadAsync(ReadOnlyMemory<byte> pdfBytes, CancellationToken cancel = default)
+    {
+        if (pdfBytes.IsEmpty || !IsValidPdf(pdfBytes.Span))
+        {
+            return ContractErrors.InvalidPdfFile;
+        }
+
+        // Ký tiếp lên file đã có chữ ký số làm hỏng xác minh (báo bị sửa, nhận nhầm hợp đồng cũ) hoặc trùng tên ô ký.
+        // shortcut: file có chữ ký mà bộ kiểm không đọc được thì trả danh sách rỗng nên vẫn lọt; chặn cả file không đọc được khi cần.
+        IReadOnlyList<PdfSignatureInfo> signatures = await signatureVerifier.InspectAsync(pdfBytes.ToArray(), cancel);
+        if (signatures.Count == 0)
+        {
+            return Result.Success();
+        }
+
+        // Phải nối về Root CA mới tin là của hệ thống: chứng thư giả chép được số serial.
+        return signatures.Any(s => s.TrustedChain && s.ContractId is not null)
+            ? ContractErrors.PdfSignedBySystem
+            : ContractErrors.PdfAlreadySigned;
     }
 
     public async Task<Result> SetSignersAsync(

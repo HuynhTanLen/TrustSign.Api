@@ -21,6 +21,12 @@ public static class ContractErrors
     public static readonly Error InvalidPdfFile =
         Error.Validation("Contract.InvalidPdfFile", "Tệp tải lên phải là định dạng PDF hợp lệ và dung lượng tối đa 10 MB.");
 
+    public static readonly Error PdfSignedBySystem =
+        Error.Validation("Contract.PdfSignedBySystem", "File này đã được ký trên Chữ Tín nên không dùng để tạo hợp đồng mới được. Muốn kiểm tra file, hãy vào trang Xác minh.");
+
+    public static readonly Error PdfAlreadySigned =
+        Error.Validation("Contract.PdfAlreadySigned", "File này đã có chữ ký số không do Chữ Tín cấp. Vui lòng tải lên bản chưa ký.");
+
     public static readonly Error ContractNotEditable =
         Error.Validation("Contract.NotEditable", "Chỉ có thể chỉnh sửa hợp đồng khi đang ở trạng thái Nháp.");
 

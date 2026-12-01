@@ -34,6 +34,12 @@ public interface IContractService
         IReadOnlyList<SetSignerItemDto>? signers,
         CancellationToken cancel = default);
 
+    /// <summary>
+    /// Kiểm file trước khi tạo hợp đồng, không lưu gì: phải là PDF hợp lệ và chưa có chữ ký số.
+    /// Lỗi trả về phân biệt file đã ký trên Chữ Tín với file ký ở nơi khác.
+    /// </summary>
+    Task<Result> CheckUploadAsync(ReadOnlyMemory<byte> pdfBytes, CancellationToken cancel = default);
+
     Task<Result> SetSignersAsync(
         Guid tenantId,
         Guid actorUserId,

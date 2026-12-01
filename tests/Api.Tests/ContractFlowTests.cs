@@ -262,6 +262,37 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task Upload_rejects_pdf_that_already_has_a_digital_signature_TC25()
+    {
+        byte[] unsigned = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-SIGNED", "Nội dung.", _clock.GetUtcNow());
+
+        async Task<byte[]> SignAsync(TestPki pki)
+        {
+            var credential = await pki.Certificates.IssueAsync(
+                new TrustSign.Application.Modules.Pki.SignerSubject("Người Ký", "ky@a.vn", null, _tenantA, Guid.NewGuid(), Guid.NewGuid()), Cancel);
+            SignatureStamp stamp = new(1, 60, 100, 150, 50, "Người Ký", _clock.GetUtcNow(), Convert.FromBase64String(RealPngBase64));
+            return _pdfGenerator.SignPades(unsigned, new PadesSignRequest(stamp, 0, "Signature1", credential, "Thử"));
+        }
+
+        Assert.True((await _contractService.CheckUploadAsync(unsigned, Cancel)).IsSuccess);
+
+        (byte[] Pdf, Error Expected)[] cases =
+        [
+            (await SignAsync(_pki), ContractErrors.PdfSignedBySystem),
+            (await SignAsync(new TestPki(_clock)), ContractErrors.PdfAlreadySigned),
+        ];
+        foreach ((byte[] pdf, Error expected) in cases)
+        {
+            Assert.Equal(expected, (await _contractService.CheckUploadAsync(pdf, Cancel)).Error);
+            // Bước lưu nháp cũng phải tự chặn, không dựa vào việc giao diện đã gọi kiểm trước.
+            Assert.Equal(expected, (await _contractService.UploadDraftAsync(_tenantA, _ownerUserId, "File đã ký", pdf, null, Cancel)).Error);
+        }
+
+        var list = await _contractService.ListAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, null, null, Cancel);
+        Assert.Empty(list.Value);
+    }
+
+    [Fact]
     public async Task Create_draft_with_invalid_signer_saves_nothing_and_names_the_recipient()
     {
         byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-03", "Nội dung", _clock.GetUtcNow());
