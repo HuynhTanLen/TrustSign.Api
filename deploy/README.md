@@ -1,6 +1,6 @@
 # Deploy TrustSign trên máy ở nhà (Cloudflare Tunnel)
 
-- Web: https://app.trustsign.id.vn
+- Web: https://trustsign.id.vn
 - API: https://api.trustsign.id.vn
 - Mọi lệnh bên dưới là PowerShell, chạy trong `D:\KLTN\TrustSign.Api`. Mở Docker Desktop trước.
 - Cần hai repo đặt cạnh nhau: `TrustSign.Api` và `TrustSign.Frontend`.
@@ -8,7 +8,8 @@
 ## Cấu hình ngoài máy
 
 - Cloudflare: tunnel `trustsign`, hai route *Published application*:
-  `api.trustsign.id.vn` → `http://api:8080`, `app.trustsign.id.vn` → `http://frontend:3000`.
+  `api.trustsign.id.vn` → `http://api:8080`, `trustsign.id.vn` → `http://frontend:3000`.
+- Firebase (đăng nhập Google): *Authorized domains* có `trustsign.id.vn`.
 - SePay: webhook `https://api.trustsign.id.vn/api/subscription/webhooks/sepay`, xác thực **API Key**
   (bằng `Sepay__WebhookApiKey`), mã thanh toán tiền tố `TS` + 7 chữ số.
 
