@@ -7,7 +7,7 @@ public static class SigningErrors
         Error.NotFound("Signing.TokenInvalid", "Liên kết ký không hợp lệ hoặc đã hết hạn.");
 
     public static readonly Error OtpRequired =
-        Error.Validation("Signing.OtpRequired", "Vui lòng xác thực mã OTP trước khi ký.");
+        Error.Validation("Signing.OtpRequired", "Vui lòng xác thực mã OTP trước khi ký hoặc từ chối hợp đồng.");
 
     public static readonly Error SavedSignatureNotFound =
         Error.NotFound("Signing.SavedSignatureNotFound", "Không tìm thấy chữ ký mẫu.");

@@ -172,7 +172,13 @@ internal sealed class SigningSessionService(
             return SigningErrors.TokenInvalid;
         }
 
-        string finalReason = string.IsNullOrWhiteSpace(reason) ? "Người nhận từ chối ký hợp đồng" : reason.Trim();
+        // Từ chối kết thúc hợp đồng của cả các bên nên cần OTP như khi ký; chỉ có liên kết thì chưa đủ.
+        if (!IsOtpVerified(token))
+        {
+            return SigningErrors.OtpRequired;
+        }
+
+        string finalReason =string.IsNullOrWhiteSpace(reason) ? "Người nhận từ chối ký hợp đồng" : reason.Trim();
         return await contractService.DeclineAsync(contractId, signerId, finalReason, cancel);
     }
 
