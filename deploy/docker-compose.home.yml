@@ -1,0 +1,65 @@
+# Chạy trên máy ở nhà qua Cloudflare Tunnel: build tại chỗ, không mở cổng nào. Bí mật nằm trong deploy/.env.
+# Cần hai repo đặt cạnh nhau: TrustSign.Api và TrustSign.Frontend.
+name: trustsign-home
+
+services:
+  api:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      AutoMigrate: "true"
+      Jwt__PrivateKeyPath: /app/keys/signing-key.pem
+      Jwt__CreateKeyIfMissing: "true" # sinh khóa lần đầu, giữ lại nhờ volume keys
+      Media__StorageRootPath: /app/storage/contracts
+      ConnectionStrings__TrustSignDb: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+    volumes:
+      - keys:/app/keys
+      - storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ../../TrustSign.Frontend
+      # NEXT_PUBLIC_* được đóng cứng vào bản build: đổi giá trị thì phải build lại.
+      args:
+        NEXT_PUBLIC_API_URL: ${Media__PublicApiBaseUrl}
+        NEXT_PUBLIC_FIREBASE_API_KEY: ${NEXT_PUBLIC_FIREBASE_API_KEY:-}
+        NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ${NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN:-}
+        NEXT_PUBLIC_FIREBASE_PROJECT_ID: ${NEXT_PUBLIC_FIREBASE_PROJECT_ID:-}
+        NEXT_PUBLIC_FIREBASE_APP_ID: ${NEXT_PUBLIC_FIREBASE_APP_ID:-}
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  cloudflared:
+    # shortcut: tag latest, ghim phiên bản cụ thể khi đã chạy ổn định.
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - api
+      - frontend
+
+volumes:
+  pg:
+  keys:
+  storage:
