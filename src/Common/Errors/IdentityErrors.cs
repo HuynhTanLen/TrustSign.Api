@@ -97,7 +97,7 @@ public static class IdentityErrors
         Error.Forbidden("Tenant.InvitationEmailMismatch", "Lời mời này được gửi cho một địa chỉ email khác.");
 
     public static readonly Error EkycInvalidQr =
-        Error.Validation("Ekyc.InvalidQr", "Không đọc được mã QR trên CCCD. Hãy chụp lại mặt trước rõ nét, đủ sáng.");
+        Error.Validation("Ekyc.InvalidQr", "Không đọc được mã QR trên CCCD. Hãy chụp lại mặt thẻ có mã QR rõ nét, đủ sáng.");
 
     public static readonly Error EkycInvalidImage =
         Error.Validation("Ekyc.InvalidImage", "Ảnh phải là JPEG hoặc PNG và không quá 5 MB.");

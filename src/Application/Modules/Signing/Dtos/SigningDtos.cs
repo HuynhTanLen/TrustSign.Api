@@ -31,3 +31,15 @@ public sealed record SigningSessionDto(
     string? SenderTaxCode = null);
 
 public sealed record OtpVerificationDto(bool Verified, int AttemptsLeft);
+
+/// <summary>Chữ ký mẫu (F27). Kind: "Draw", "Type" hoặc "Upload"; ImageUrl là data URL PNG.</summary>
+public sealed record SavedSignatureDto(
+    Guid Id,
+    string Label,
+    string Kind,
+    string ImageUrl,
+    bool IsDefault,
+    DateTimeOffset CreatedAt);
+
+/// <summary>Png: data URL hoặc base64 của ảnh PNG, tối đa 512 KB.</summary>
+public sealed record CreateSavedSignatureRequestDto(string? Label, string? Kind, string? Png);

@@ -8,6 +8,9 @@ public interface IInvoiceRepository
 
     Task<IReadOnlyList<Invoice>> ListByTenantAsync(Guid tenantId, CancellationToken cancel);
 
+    /// <summary>Hóa đơn đã thanh toán từ <paramref name="since"/> trở đi, của mọi doanh nghiệp (RPT-02).</summary>
+    Task<IReadOnlyList<Invoice>> ListPaidSinceAsync(DateTimeOffset since, CancellationToken cancel);
+
     Task<bool> CodeExistsAsync(string code, CancellationToken cancel);
 
     Task AddAsync(Invoice invoice, CancellationToken cancel);

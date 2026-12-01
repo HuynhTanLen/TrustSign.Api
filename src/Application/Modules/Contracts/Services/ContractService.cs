@@ -7,6 +7,7 @@ using TrustSign.Application.Modules.Audit;
 using TrustSign.Application.Modules.Identity;
 using TrustSign.Application.Modules.Media;
 using TrustSign.Application.Modules.Notifications;
+using TrustSign.Application.Modules.Pki;
 using TrustSign.Application.Modules.Subscriptions;
 using TrustSign.Common;
 using TrustSign.Common.Enums;
@@ -24,6 +25,7 @@ internal sealed class ContractService(
     IContractRepository contracts,
     IContractTemplateRepository templates,
     IUserRepository users,
+    ITenantRepository tenantMembers,
     IIdentityVerifiedChecker identityChecker,
     ITenantVerifiedChecker tenantChecker,
     IMediaStorage fileStorage,
@@ -34,6 +36,8 @@ internal sealed class ContractService(
     IEmailSender emailSender,
     IAuditLogger audit,
     IOptions<SmtpOptions> smtpOptions,
+    ISigningCertificateProvider certificates,
+    IPdfSignatureVerifier signatureVerifier,
     TimeProvider timeProvider,
     ILogger<ContractService> logger) : IContractService
 {
@@ -41,10 +45,12 @@ internal sealed class ContractService(
     private const int MaxSignatureBytes = 512 * 1024;
 
     // Nhật ký hash-chain của hợp đồng (F11, AUD-01): mỗi hợp đồng là một chuỗi riêng.
-    private const string AuditResourceType = "Contract";
+    internal const string AuditResourceType = "Contract";
     private static readonly Dictionary<string, string> AuditTitles = new()
     {
         ["contract.created"] = "Khởi tạo hợp đồng nháp",
+        ["contract.submitted"] = "Trình duyệt hợp đồng",
+        ["contract.returned"] = "Trả lại hợp đồng",
         ["contract.sent"] = "Gửi hợp đồng đi ký",
         ["contract.signed"] = "Ký hợp đồng",
         ["contract.approved"] = "Duyệt hợp đồng",
@@ -139,7 +145,7 @@ internal sealed class ContractService(
             summary.DueAt,
             summary.CurrentSigner,
             signerDtos,
-            Signatures: [],
+            await ReadSignaturesAsync(contract, cancel),
             events,
             documentUrl);
     }
@@ -161,7 +167,26 @@ internal sealed class ContractService(
             return ContractErrors.InvalidContractTitle;
         }
 
-        ContractTemplate? template = await templates.FindByIdAsync(tenantId, request.TemplateId, cancel);
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        bool oneOff = !string.IsNullOrWhiteSpace(request.Content);
+        ContractTemplate? template;
+        if (oneOff)
+        {
+            // Mẫu tạm chỉ để tách biến và điền giá trị, không lưu: nhân viên không có quyền thêm mẫu cho doanh nghiệp.
+            Result<ContractTemplate> temporary = ContractTemplate.Create(
+                tenantId, trimmedTitle, request.Content!, userId, string.Empty, now);
+            if (temporary.IsFailure)
+            {
+                return temporary.Error;
+            }
+
+            template = temporary.Value;
+        }
+        else
+        {
+            template = await templates.FindByIdAsync(tenantId, request.TemplateId ?? Guid.Empty, cancel);
+        }
+
         if (template is null)
         {
             return ContractErrors.TemplateNotFound;
@@ -173,7 +198,6 @@ internal sealed class ContractService(
             return renderResult.Error;
         }
 
-        DateTimeOffset now = timeProvider.GetUtcNow();
         string code = await GenerateUniqueContractCodeAsync(now, cancel);
 
         byte[] pdfBytes = pdfGenerator.RenderTemplateToPdf(
@@ -186,7 +210,7 @@ internal sealed class ContractService(
             tenantId,
             userId,
             trimmedTitle,
-            template.Id,
+            oneOff ? null : template.Id,
             code,
             pdfBytes,
             request.Signers,
@@ -213,9 +237,10 @@ internal sealed class ContractService(
             return ContractErrors.InvalidContractTitle;
         }
 
-        if (pdfBytes.IsEmpty || !IsValidPdf(pdfBytes.Span))
+        Result check = await CheckUploadAsync(pdfBytes, cancel);
+        if (check.IsFailure)
         {
-            return ContractErrors.InvalidPdfFile;
+            return check.Error;
         }
 
         DateTimeOffset now = timeProvider.GetUtcNow();
@@ -231,6 +256,27 @@ internal sealed class ContractService(
             signers,
             now,
             cancel);
+    }
+
+    public async Task<Result> CheckUploadAsync(ReadOnlyMemory<byte> pdfBytes, CancellationToken cancel = default)
+    {
+        if (pdfBytes.IsEmpty || !IsValidPdf(pdfBytes.Span))
+        {
+            return ContractErrors.InvalidPdfFile;
+        }
+
+        // Ký tiếp lên file đã có chữ ký số làm hỏng xác minh (báo bị sửa, nhận nhầm hợp đồng cũ) hoặc trùng tên ô ký.
+        // shortcut: file có chữ ký mà bộ kiểm không đọc được thì trả danh sách rỗng nên vẫn lọt; chặn cả file không đọc được khi cần.
+        IReadOnlyList<PdfSignatureInfo> signatures = await signatureVerifier.InspectAsync(pdfBytes.ToArray(), cancel);
+        if (signatures.Count == 0)
+        {
+            return Result.Success();
+        }
+
+        // Phải nối về Root CA mới tin là của hệ thống: chứng thư giả chép được số serial.
+        return signatures.Any(s => s.TrustedChain && s.ContractId is not null)
+            ? ContractErrors.PdfSignedBySystem
+            : ContractErrors.PdfAlreadySigned;
     }
 
     public async Task<Result> SetSignersAsync(
@@ -273,6 +319,11 @@ internal sealed class ContractService(
             return accessResult.Error;
         }
 
+        if (actorRole == TenantRole.Employee)
+        {
+            return ContractErrors.ApprovalRequired;
+        }
+
         // Người ký chỉ nên nhận lời mời từ doanh nghiệp đã được xác thực pháp nhân; bản nháp thì doanh nghiệp nào cũng soạn được.
         if (!await tenantChecker.IsVerifiedAsync(tenantId, cancel))
         {
@@ -282,7 +333,12 @@ internal sealed class ContractService(
         Contract contract = accessResult.Value;
         DateTimeOffset now = timeProvider.GetUtcNow();
 
-        // Nếu hết hạn mức hoặc thuê bao hết hạn, transaction rollback để hợp đồng vẫn ở trạng thái Nháp.
+        // Gửi một hợp đồng đang chờ duyệt chính là duyệt nó: nhật ký ghi tên người duyệt.
+        string approval = contract.Status == ContractStatus.PendingApproval
+            ? $"{(await users.FindByIdAsync(actorUserId, cancel))?.FullName ?? "Thành viên"} đã duyệt. "
+            : string.Empty;
+
+        // Nếu hết hạn mức hoặc thuê bao hết hạn, transaction rollback để hợp đồng giữ nguyên trạng thái.
         Result txResult = await unitOfWork.ExecuteInTransactionAsync(async () =>
         {
             Result markSent = contract.MarkSent(request.DueAt, now);
@@ -302,9 +358,9 @@ internal sealed class ContractService(
                 contract,
                 actorUserId,
                 "contract.sent",
-                first is null
+                approval + (first is null
                     ? "Đã khóa nội dung hợp đồng"
-                    : $"Đã khóa nội dung và gửi lượt #{first.SignOrder} tới {first.FullName} ({first.Email})",
+                    : $"Đã khóa nội dung và gửi lượt #{first.SignOrder} tới {first.FullName} ({first.Email})"),
                 cancel);
             await contracts.SaveChangesAsync(cancel);
             return Result.Success();
@@ -327,6 +383,130 @@ internal sealed class ContractService(
         }
 
         return Result.Success();
+    }
+
+    public async Task<Result> SubmitForApprovalAsync(
+        Guid tenantId,
+        Guid actorUserId,
+        TenantRole actorRole,
+        Guid contractId,
+        CancellationToken cancel = default)
+    {
+        Result<Contract> accessResult = await GetAuthorizedContractAsync(tenantId, actorUserId, actorRole, contractId, cancel);
+        if (accessResult.IsFailure)
+        {
+            return accessResult.Error;
+        }
+
+        Contract contract = accessResult.Value;
+        Result submitted = contract.SubmitForApproval();
+        if (submitted.IsFailure)
+        {
+            return submitted.Error;
+        }
+
+        await LogContractAsync(contract, actorUserId, "contract.submitted", $"{contract.CreatorName} chờ duyệt để gửi ký.", cancel);
+        await contracts.SaveChangesAsync(cancel);
+        await NotifyApproversAsync(contract, actorUserId, cancel);
+        return Result.Success();
+    }
+
+    public async Task<Result> ReturnForRevisionAsync(
+        Guid tenantId,
+        Guid actorUserId,
+        TenantRole actorRole,
+        Guid contractId,
+        string reason,
+        CancellationToken cancel = default)
+    {
+        if (actorRole == TenantRole.Employee)
+        {
+            return IdentityErrors.TenantAccessDenied;
+        }
+
+        string trimmedReason = reason?.Trim() ?? string.Empty;
+        if (trimmedReason.Length is 0 or > 500)
+        {
+            return ContractErrors.InvalidReturnReason;
+        }
+
+        Result<Contract> accessResult = await GetAuthorizedContractAsync(tenantId, actorUserId, actorRole, contractId, cancel);
+        if (accessResult.IsFailure)
+        {
+            return accessResult.Error;
+        }
+
+        Contract contract = accessResult.Value;
+        Result returned = contract.ReturnToDraft();
+        if (returned.IsFailure)
+        {
+            return returned.Error;
+        }
+
+        string reviewer = (await users.FindByIdAsync(actorUserId, cancel))?.FullName ?? "Thành viên";
+        await LogContractAsync(contract, actorUserId, "contract.returned", $"{reviewer} trả lại. Lý do: {trimmedReason}", cancel);
+        await contracts.SaveChangesAsync(cancel);
+
+        if (await users.FindByIdAsync(contract.CreatedByUserId, cancel) is { } creator)
+        {
+            await TrySendApprovalEmailAsync(
+                contract,
+                creator,
+                "Hợp đồng bị trả lại",
+                $"{reviewer} đã trả lại hợp đồng với lý do: <strong>{WebUtility.HtmlEncode(trimmedReason)}</strong><br/>Bạn sửa được người nhận và ô ký rồi trình lại. Nếu sai nội dung, hãy hủy và soạn bản mới.",
+                cancel);
+        }
+
+        return Result.Success();
+    }
+
+    private async Task NotifyApproversAsync(Contract contract, Guid submitterId, CancellationToken cancel)
+    {
+        Guid[] approverIds = (await tenantMembers.GetMembersAsync(contract.TenantId, cancel))
+            .Where(m => m.Role != TenantRole.Employee && m.UserId != submitterId)
+            .Select(m => m.UserId)
+            .ToArray();
+
+        foreach (User approver in (await users.FindByIdsAsync(approverIds, cancel)).Values)
+        {
+            await TrySendApprovalEmailAsync(
+                contract,
+                approver,
+                "Hợp đồng chờ duyệt",
+                $"{WebUtility.HtmlEncode(contract.CreatorName)} vừa trình một hợp đồng, cần bạn duyệt trước khi gửi ký.",
+                cancel);
+        }
+    }
+
+    /// <summary>Email nội bộ của bước duyệt; gửi lỗi chỉ ghi log để không chặn thao tác đã lưu.</summary>
+    private async Task TrySendApprovalEmailAsync(
+        Contract contract,
+        User recipient,
+        string heading,
+        string bodyHtml,
+        CancellationToken cancel)
+    {
+        try
+        {
+            string viewUrl = $"{_smtpOptions.FrontendBaseUrl.TrimEnd('/')}/app/contracts/{contract.Id}";
+            string html = $"""
+                <div style="font-family:'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2328;line-height:1.6;">
+                  <h2 style="color:#1b3a5c;margin-bottom:12px;">{heading}</h2>
+                  <p>Xin chào <strong>{WebUtility.HtmlEncode(recipient.FullName)}</strong>,</p>
+                  <p>Hợp đồng <strong>{WebUtility.HtmlEncode(contract.Title)}</strong> (Mã: <code>{contract.Code}</code>)</p>
+                  <p>{bodyHtml}</p>
+                  <p style="margin:24px 0;"><a href="{viewUrl}" style="background:#1b3a5c;color:#ffffff;text-decoration:none;padding:10px 20px;border-radius:4px;display:inline-block;font-weight:600;">Xem trong hệ thống</a></p>
+                </div>
+                """;
+
+            await emailSender.SendAsync(
+                new EmailMessage(recipient.Email, $"[Chữ Tín] {heading}: {contract.Code} - {contract.Title}", html),
+                cancel);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không gửi được email duyệt hợp đồng {ContractCode} tới {Email}", contract.Code, recipient.Email);
+        }
     }
 
     public async Task<Result> CancelAsync(
@@ -384,8 +564,9 @@ internal sealed class ContractService(
     }
 
     /// <summary>
-    /// Dựng lại bản PDF từ bản gốc kèm chữ ký của mọi người đã ký , lưu thành signed.pdf
-    /// và ghi mã băm mới vào hợp đồng. Dựng lại toàn bộ thay vì chồng thêm nên ký lại sau lỗi không bị đóng hai lần.
+    /// Nối chữ ký PAdES của người vừa ký vào bản PDF của lượt trước, lưu thành revision riêng và thành signed.pdf,
+    /// rồi ghi mã băm mới vào hợp đồng. Ký lại sau lỗi đọc lại đúng revision trước nên chỉ ghi đè revision này,
+    /// không thêm chữ ký thứ hai cho cùng một người (TC07).
     /// </summary>
     private async Task<Result> WriteSignedPdfAsync(
         Contract contract,
@@ -394,38 +575,74 @@ internal sealed class ContractService(
         DateTimeOffset now,
         CancellationToken cancel)
     {
-        byte[]? original = await fileStorage.ReadAsync(contract.StorageKey, cancel);
-        if (original is null)
+        // Người duyệt không ký số: file giữ nguyên, lượt duyệt đã nằm trong nhật ký hash-chain.
+        if (current.Role != RecipientRole.Signer)
         {
-            return ContractErrors.ContractNotFound;
+            return Result.Success();
         }
 
-        // Chỉ người ký có ô và ảnh; người điều phối giữ ô cho người ký bên đối tác nên không vẽ thêm lần nữa.
-        List<SignatureStamp> stamps = [];
-        foreach (ContractSigner s in contract.Signers
-                     .Where(s => s.Status == SignerStatus.Signed && s.Role == RecipientRole.Signer)
-                     .OrderBy(s => s.SignOrder))
+        List<ContractSigner> signedBefore = contract.Signers
+            .Where(s => s.Role == RecipientRole.Signer && s.Status == SignerStatus.Signed && s.Id != current.Id)
+            .ToList();
+        int revision = signedBefore.Count + 1;
+        int slot = signedBefore.Count(s => s.BoxWidth > 0 && s.BoxHeight > 0);
+
+        byte[]? previous = revision > 1
+            ? await fileStorage.ReadAsync(contract.SignedRevisionKey(revision - 1), cancel)
+            : null;
+        if (previous is null)
         {
-            byte[]? png = s.Id == current.Id
-                ? currentPng
-                : s.SignatureStorageKey is null ? null : await fileStorage.ReadAsync(s.SignatureStorageKey, cancel);
-            stamps.Add(new SignatureStamp(s.PageNumber, s.BoxX, s.BoxY, s.BoxWidth, s.BoxHeight, s.FullName, s.SignedAt ?? now, png));
+            byte[]? original = await fileStorage.ReadAsync(contract.StorageKey, cancel);
+            if (original is null)
+            {
+                return ContractErrors.ContractNotFound;
+            }
+
+            previous = pdfGenerator.PrepareForSigning(original);
         }
 
         byte[] output;
         try
         {
-            output = pdfGenerator.ApplySignatures(original, stamps);
+            SigningCredential credential = await certificates.IssueAsync(
+                new SignerSubject(current.FullName, current.Email, current.Organization, contract.TenantId, contract.Id, current.Id),
+                cancel);
+            SignatureStamp stamp = new(
+                current.PageNumber,
+                current.BoxX,
+                current.BoxY,
+                current.BoxWidth,
+                current.BoxHeight,
+                current.FullName,
+                current.SignedAt ?? now,
+                currentPng);
+            output = pdfGenerator.SignPades(
+                previous,
+                new PadesSignRequest(stamp, slot, $"Signature{current.SignOrder}", credential, $"Ký hợp đồng {contract.Code}"));
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Không đóng được chữ ký lên PDF của hợp đồng {ContractCode}", contract.Code);
+            logger.LogError(ex, "Không ký số được PDF của hợp đồng {ContractCode}", contract.Code);
             return ContractErrors.SignedPdfFailed;
         }
 
+        await fileStorage.SaveAsync(contract.SignedRevisionKey(revision), output, cancel);
         await fileStorage.SaveAsync(contract.SignedStorageKey, output, cancel);
         contract.RecordSignedFile(Convert.ToHexStringLower(SHA256.HashData(output)));
         return Result.Success();
+    }
+
+    /// <summary>Chữ ký PAdES đọc từ bản đã ký hiện hành (F10, F12); chưa ai ký thì rỗng.</summary>
+    private async Task<IReadOnlyList<ContractSignatureDto>> ReadSignaturesAsync(Contract contract, CancellationToken cancel)
+    {
+        if (!contract.HasSignedFile || await fileStorage.ReadAsync(contract.SignedStorageKey, cancel) is not { } signed)
+        {
+            return [];
+        }
+
+        return (await signatureVerifier.InspectAsync(signed, cancel))
+            .Select(s => new ContractSignatureDto(s.SignerName, s.SignerEmail ?? string.Empty, s.Issuer, s.SerialNumber, s.SignedAt, null, s.Valid))
+            .ToList();
     }
 
     public async Task<Result> ProcessSignOrApproveAsync(
@@ -847,10 +1064,14 @@ internal sealed class ContractService(
     private static bool IsValidPdf(ReadOnlySpan<byte> bytes) =>
         bytes.Length > 5 && bytes.Length <= Contract.MaxPdfSizeBytes && MediaContent.Detect(bytes) == MediaType.Pdf;
 
-    private static ContractListItemDto ToListItemDto(Contract c)
+    internal static ContractListItemDto ToListItemDto(Contract c)
     {
         IReadOnlyList<ContractSigner> ordered = c.Signers.OrderBy(s => s.SignOrder).ToList();
-        string partner = ordered.FirstOrDefault()?.FullName ?? "Chưa chọn người ký";
+        // Bên A (bên tạo) ký trước nên đối tác là người có ô ký thứ hai; hợp đồng chỉ một người ký thì hiện người đó.
+        List<ContractSigner> boxed = ordered
+            .Where(s => s.Role is RecipientRole.Signer or RecipientRole.Coordinator)
+            .ToList();
+        string partner = (boxed.ElementAtOrDefault(1) ?? boxed.FirstOrDefault())?.FullName ?? "Chưa chọn người ký";
         string? currentSigner = ordered.FirstOrDefault(s => s.Status == SignerStatus.Current)?.FullName;
 
         return new ContractListItemDto(
@@ -875,7 +1096,7 @@ internal sealed class ContractService(
             new ContractAuditPayload(detail, contract.CurrentFileHash),
             cancel);
 
-    private static ContractEventDto ToEventDto(AuditEvent e)
+    internal static ContractEventDto ToEventDto(AuditEvent e)
     {
         string detail = e.PayloadJson is null
             ? string.Empty

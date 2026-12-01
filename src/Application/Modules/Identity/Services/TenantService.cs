@@ -132,8 +132,8 @@ internal sealed class TenantService(
             return IdentityErrors.TenantAccessDenied;
         }
 
-        // Người đại diện lấy từ eKYC của chủ doanh nghiệp, không sửa tay; chủ doanh nghiệp chưa eKYC (dữ liệu cũ) thì giữ nguyên.
-        string? representativeName = await identityChecker.GetVerifiedFullNameAsync(actorUserId, cancel) ?? tenant.RepresentativeName;
+        // Người đại diện chốt lúc tạo doanh nghiệp; chủ khác sửa thông tin không được đè. Chỉ lấy từ eKYC khi còn trống (dữ liệu cũ).
+        string? representativeName = tenant.RepresentativeName ?? await identityChecker.GetVerifiedFullNameAsync(actorUserId, cancel);
 
         Result updateResult = tenant.Update(
             request.Name,

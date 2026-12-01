@@ -61,6 +61,28 @@ public sealed class SigningSessionServiceTests
         Assert.Equal(SigningErrors.TokenInvalid, service.VerifyOtp("not-a-token", "1").Error);
     }
 
+    [Fact]
+    public async Task Decline_requires_verified_otp_so_the_link_alone_cannot_stop_a_contract()
+    {
+        int declined = 0;
+        IContractService contractService = Stub.Create<IContractService>(new()
+        {
+            [nameof(IContractService.DeclineAsync)] = _ => { declined++; return Task.FromResult(Result.Success()); }
+        });
+        SigningSessionService service = new(null!, contractService, _storage, null!, null!, _cache, TimeProvider.System, NullLogger<SigningSessionService>.Instance);
+        string token = NewToken();
+
+        Result noOtp = await service.DeclineAsync(token, "Sai giá", TestContext.Current.CancellationToken);
+        Assert.Equal(SigningErrors.OtpRequired, noOtp.Error);
+        Assert.Equal(0, declined);
+
+        _cache.Set($"signing_otp:{token}", "123456");
+        Assert.True(service.VerifyOtp(token, "123456").Value.Verified);
+
+        Assert.True((await service.DeclineAsync(token, "Sai giá", TestContext.Current.CancellationToken)).IsSuccess);
+        Assert.Equal(1, declined);
+    }
+
     private static readonly DateTimeOffset Sent = new(2026, 11, 8, 9, 0, 0, TimeSpan.Zero);
 
     private static Contract SentContract(int signers = 2)

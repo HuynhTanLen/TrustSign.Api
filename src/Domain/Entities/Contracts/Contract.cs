@@ -23,7 +23,8 @@ public sealed record ContractSignerSpec(
 /// </summary>
 public sealed class Contract
 {
-    public const int MaxSigners = 5;
+    // Đủ cho Bên A và liên danh 5 công ty cùng ký.
+    public const int MaxSigners = 6;
     public const long MaxPdfSizeBytes = 10 * 1024 * 1024; // 10 MB
 
     private readonly List<ContractSigner> _signers = [];
@@ -54,8 +55,11 @@ public sealed class Contract
 
     public long FileSizeBytes { get; private set; }
 
-    /// <summary>Khóa của bản PDF đã đóng chữ ký (dựng lại từ bản gốc sau mỗi lượt ký); chỉ có file này khi <see cref="HasSignedFile"/>.</summary>
+    /// <summary>Khóa của bản PDF đã ký số mới nhất (bằng revision của lượt ký gần nhất); chỉ có file này khi <see cref="HasSignedFile"/>.</summary>
     public string SignedStorageKey => $"tenants/{TenantId:D}/contracts/{Id:D}/signed.pdf";
+
+    /// <summary>Bản PDF sau lượt ký số thứ <paramref name="revision"/> (đếm từ 1); lượt sau nối tiếp vào đúng bản này.</summary>
+    public string SignedRevisionKey(int revision) => $"tenants/{TenantId:D}/contracts/{Id:D}/signed/{revision}.pdf";
 
     /// <summary>Đã có bản PDF mang chữ ký: mã băm hiện hành khác mã băm bản gốc.</summary>
     public bool HasSignedFile => !string.Equals(CurrentFileHash, OriginalFileHash, StringComparison.Ordinal);
@@ -209,25 +213,59 @@ public sealed class Contract
         return Result.Success();
     }
 
-    /// <summary>
-    /// Chuyển hợp đồng từ Nháp sang Chờ ký, khóa nội dung và kích hoạt lượt của người đầu tiên
-    /// (người đầu tiên có vai trò Signer hoặc Approver, bỏ qua Cc).
-    /// </summary>
-    public Result MarkSent(DateTimeOffset dueAt, DateTimeOffset now)
+    /// <summary>Nhân viên trình hợp đồng Nháp cho chủ hoặc quản lý duyệt; người nhận và ô ký bị khóa từ lúc này.</summary>
+    public Result SubmitForApproval()
     {
         if (Status != ContractStatus.Draft)
         {
             return ContractErrors.ContractNotEditable;
         }
 
+        if (CheckRecipients() is { } invalid)
+        {
+            return invalid;
+        }
+
+        Status = ContractStatus.PendingApproval;
+        return Result.Success();
+    }
+
+    /// <summary>Người duyệt trả hợp đồng về Nháp.</summary>
+    public Result ReturnToDraft()
+    {
+        if (Status != ContractStatus.PendingApproval)
+        {
+            return ContractErrors.NotPendingApproval;
+        }
+
+        Status = ContractStatus.Draft;
+        return Result.Success();
+    }
+
+    private Error? CheckRecipients()
+    {
         if (_signers.Count is 0 or > MaxSigners)
         {
             return ContractErrors.InvalidSigners;
         }
 
-        if (!_signers.Any(s => HasSignatureBox(s.Role)))
+        return _signers.Any(s => HasSignatureBox(s.Role)) ? null : ContractErrors.AtLeastOneSignerRequired;
+    }
+
+    /// <summary>
+    /// Chuyển hợp đồng từ Nháp hoặc Chờ duyệt sang Chờ ký, khóa nội dung và kích hoạt lượt của người đầu tiên
+    /// (người đầu tiên có vai trò Signer hoặc Approver, bỏ qua Cc).
+    /// </summary>
+    public Result MarkSent(DateTimeOffset dueAt, DateTimeOffset now)
+    {
+        if (Status is not (ContractStatus.Draft or ContractStatus.PendingApproval))
         {
-            return ContractErrors.AtLeastOneSignerRequired;
+            return ContractErrors.ContractNotEditable;
+        }
+
+        if (CheckRecipients() is { } invalid)
+        {
+            return invalid;
         }
 
         if (dueAt <= now)
@@ -434,8 +472,8 @@ public sealed class Contract
     /// </summary>
     public Result Cancel(DateTimeOffset now)
     {
-        // Bản nháp chưa gửi ai và chưa trừ hạn mức nên huỷ thẳng được.
-        if (Status is not (ContractStatus.Draft or ContractStatus.Pending or ContractStatus.Signing))
+        // Bản nháp và bản chờ duyệt chưa gửi ai, chưa trừ hạn mức nên huỷ thẳng được.
+        if (Status is not (ContractStatus.Draft or ContractStatus.PendingApproval or ContractStatus.Pending or ContractStatus.Signing))
         {
             return ContractErrors.ContractCannotCancel;
         }

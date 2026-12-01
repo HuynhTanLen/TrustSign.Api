@@ -34,7 +34,9 @@ public sealed class ContractFlowTests : IDisposable
     private readonly RecordingEmailSender _emails = new();
     private readonly ToggleIdentityChecker _identity = new();
     private readonly ToggleTenantChecker _tenantVerified = new();
+    private readonly FakeMembers _members = new();
     private readonly InMemoryAuditLogger _audit;
+    private readonly TestPki _pki;
 
     // Đủ để qua kiểm tra chữ ký PNG: 8 byte đầu là magic bytes của PNG.
     // PNG 1x1 thật: server đóng chữ ký lên PDF nên chỉ đúng vài byte đầu là chưa đủ.
@@ -70,11 +72,13 @@ public sealed class ContractFlowTests : IDisposable
 
         _fileStorage = new LocalMediaStorage(storageOptions);
         _audit = new InMemoryAuditLogger(_clock);
+        _pki = new TestPki(_clock);
         _templateService = new TemplateService(_store, _store, _clock);
         _contractService = new ContractService(
             _store,
             _store,
             _store,
+            _members,
             _identity,
             _tenantVerified,
             _fileStorage,
@@ -85,6 +89,8 @@ public sealed class ContractFlowTests : IDisposable
             _emails,
             _audit,
             smtpOptions,
+            _pki.Certificates,
+            _pki.Verifier,
             _clock,
             NullLogger<ContractService>.Instance);
 
@@ -256,6 +262,37 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task Upload_rejects_pdf_that_already_has_a_digital_signature_TC25()
+    {
+        byte[] unsigned = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-SIGNED", "Nội dung.", _clock.GetUtcNow());
+
+        async Task<byte[]> SignAsync(TestPki pki)
+        {
+            var credential = await pki.Certificates.IssueAsync(
+                new TrustSign.Application.Modules.Pki.SignerSubject("Người Ký", "ky@a.vn", null, _tenantA, Guid.NewGuid(), Guid.NewGuid()), Cancel);
+            SignatureStamp stamp = new(1, 60, 100, 150, 50, "Người Ký", _clock.GetUtcNow(), Convert.FromBase64String(RealPngBase64));
+            return _pdfGenerator.SignPades(unsigned, new PadesSignRequest(stamp, 0, "Signature1", credential, "Thử"));
+        }
+
+        Assert.True((await _contractService.CheckUploadAsync(unsigned, Cancel)).IsSuccess);
+
+        (byte[] Pdf, Error Expected)[] cases =
+        [
+            (await SignAsync(_pki), ContractErrors.PdfSignedBySystem),
+            (await SignAsync(new TestPki(_clock)), ContractErrors.PdfAlreadySigned),
+        ];
+        foreach ((byte[] pdf, Error expected) in cases)
+        {
+            Assert.Equal(expected, (await _contractService.CheckUploadAsync(pdf, Cancel)).Error);
+            // Bước lưu nháp cũng phải tự chặn, không dựa vào việc giao diện đã gọi kiểm trước.
+            Assert.Equal(expected, (await _contractService.UploadDraftAsync(_tenantA, _ownerUserId, "File đã ký", pdf, null, Cancel)).Error);
+        }
+
+        var list = await _contractService.ListAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, null, null, Cancel);
+        Assert.Empty(list.Value);
+    }
+
+    [Fact]
     public async Task Create_draft_with_invalid_signer_saves_nothing_and_names_the_recipient()
     {
         byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-03", "Nội dung", _clock.GetUtcNow());
@@ -327,8 +364,8 @@ public sealed class ContractFlowTests : IDisposable
             validPdf,
             null, Cancel);
 
-        // Cấu hình vượt quá 5 người ký -> báo lỗi
-        List<SetSignerItemDto> sixSigners = Enumerable.Range(1, 6)
+        // Cấu hình vượt quá 6 người ký -> báo lỗi
+        List<SetSignerItemDto> sevenSigners = Enumerable.Range(1, 7)
             .Select(i => new SetSignerItemDto($"Người ký {i}", $"s{i}@test.vn", i))
             .ToList();
         Result tooMany = await _contractService.SetSignersAsync(
@@ -336,7 +373,7 @@ public sealed class ContractFlowTests : IDisposable
             _ownerUserId,
             TenantRole.TenantOwner,
             draft.Value.ContractId,
-            new SetSignersRequestDto(sixSigners),
+            new SetSignersRequestDto(sevenSigners),
             Cancel);
         Assert.True(tooMany.IsFailure);
         Assert.Equal(ContractErrors.InvalidSigners.Code, tooMany.Error.Code);
@@ -455,7 +492,79 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
-    public async Task Each_signature_is_stamped_onto_a_rebuilt_pdf_and_the_page_count_never_changes()
+    public async Task Verification_by_file_and_by_code_and_tenant_stats_F12_RPT01()
+    {
+        byte[] original = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-VERIFY", "Điều 2. Giá trị: 10.000.000 VND.", _clock.GetUtcNow());
+        Guid contractId = (await _contractService.UploadDraftAsync(
+            _tenantA, _ownerUserId, "Hợp đồng xác minh", original,
+            [
+                new SetSignerItemDto("Ký Một", "k1@a.vn", 1, PageNumber: 1, BoxX: 60, BoxY: 100, BoxWidth: 150, BoxHeight: 50, Organization: "Công ty A"),
+                new SetSignerItemDto("Ký Hai", "k2@b.vn", 2, PageNumber: 1, BoxX: 300, BoxY: 100, BoxWidth: 150, BoxHeight: 50),
+            ],
+            Cancel)).Value.ContractId;
+        Assert.True((await _contractService.SendForSigningAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, new SendContractRequestDto(_clock.GetUtcNow().AddDays(3)), Cancel)).IsSuccess);
+        Contract contract = (await ((IContractRepository)_store).FindByIdAsync(_tenantA, contractId, Cancel))!;
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, Cancel)).IsSuccess);
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, Cancel)).IsSuccess);
+        byte[] signed = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
+
+        ISubscriptionService subscriptions = Stub.Create<ISubscriptionService>(new()
+        {
+            ["GetCurrentSubscriptionAsync"] = _ => Task.FromResult<Result<CurrentSubscriptionDto>>(
+                new CurrentSubscriptionDto(Guid.NewGuid(), "Cơ bản", 0, 30, "Active", _clock.GetUtcNow().AddDays(30), 3, 10)),
+        });
+        ContractInsightService insight = new(_store, _fileStorage, _pki.Verifier, _audit, subscriptions, _clock);
+
+        // File gốc từ hệ thống: hợp lệ, nhận ra đúng hợp đồng, nhật ký nguyên vẹn.
+        VerifyResultDto valid = await insight.VerifyFileAsync(signed, Cancel);
+        Assert.Equal("Valid", valid.Outcome);
+        Assert.Equal(contract.Code, valid.ContractCode);
+        Assert.Equal(["Ký Một", "Ký Hai"], valid.Signatures.Select(x => x.SignerName));
+        Assert.All(valid.Signatures, x => Assert.True(x.Intact));
+        Assert.Equal("Công ty A", valid.Signatures[0].Organization);
+        Assert.NotEmpty(valid.Events);
+        Assert.All(valid.Events, e => Assert.True(e.Ok));
+
+        // Sửa 1 byte trong vùng mà chữ ký bảo vệ: vẫn nhận ra hợp đồng (qua serial chứng thư) nhưng báo bị sửa.
+        byte[] tampered = (byte[])signed.Clone();
+        tampered[Encoding.ASCII.GetString(tampered).IndexOf("/Producer", StringComparison.Ordinal) + 3] ^= 0x01;
+        VerifyResultDto broken = await insight.VerifyFileAsync(tampered, Cancel);
+        Assert.Equal("Tampered", broken.Outcome);
+        Assert.Equal(contract.Code, broken.ContractCode);
+
+        Assert.Equal("Signature", valid.MatchedBy);
+        Assert.False(valid.ChangedAfterSigning);
+        Assert.Equal(("Completed", 2, 2), (valid.ContractStatus, valid.SignedCount, valid.SignerCount));
+
+        // PDF không có chữ ký của Chữ Tín và không trùng bản đã ký nào (bản gốc chưa ký không tính).
+        Assert.Equal("NotFound", (await insight.VerifyFileAsync(original, Cancel)).Outcome);
+
+        // Hợp đồng ký trước khi có PAdES: file chỉ có hình chữ ký, nhận ra nhờ trùng mã băm bản đã ký đã lưu.
+        byte[] legacy = _pdfGenerator.RenderTemplateToPdf("HĐ cũ", "HD-OLD", "Ký bằng hình, chưa có PAdES.", _clock.GetUtcNow());
+        contract.RecordSignedFile(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(legacy)));
+        VerifyResultDto byHash = await insight.VerifyFileAsync(legacy, Cancel);
+        Assert.Equal(("Valid", "FileHash", contract.Code), (byHash.Outcome, byHash.MatchedBy, byHash.ContractCode));
+        Assert.Empty(byHash.Signatures);
+        legacy[^20] ^= 0x01;
+        Assert.Equal("NotFound", (await insight.VerifyFileAsync(legacy, Cancel)).Outcome);
+
+        // Tra theo mã chỉ trong doanh nghiệp sở hữu.
+        Assert.Equal("Valid", (await insight.VerifyByCodeAsync(_tenantA, contract.Code.ToLowerInvariant(), Cancel)).Value.Outcome);
+        Assert.Equal(ContractErrors.ContractNotFound, (await insight.VerifyByCodeAsync(_tenantB, contract.Code, Cancel)).Error);
+
+        TenantStatsDto stats = await insight.GetTenantStatsAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, Cancel);
+        Assert.Equal(1, stats.TotalContracts);
+        Assert.Equal(1, stats.CompletedThisMonth);
+        Assert.Equal(0, stats.Pending);
+        Assert.Equal((3, 10), (stats.QuotaUsed, stats.QuotaLimit));
+        Assert.Equal(6, stats.Monthly.Count);
+        Assert.Equal(1, stats.Monthly[^1].Count);
+        Assert.Equal([new StatusCountDto("Completed", 1)], stats.ByStatus);
+    }
+
+    [Fact]
+    public async Task Each_signature_is_appended_as_a_pades_revision_and_earlier_signatures_stay_valid()
     {
         byte[] original = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-STAMP", "Nội dung", _clock.GetUtcNow());
         Guid contractId = (await _contractService.UploadDraftAsync(
@@ -478,18 +587,23 @@ public sealed class ContractFlowTests : IDisposable
         Assert.True(contract.HasSignedFile);
         byte[] afterFirst = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(afterFirst)), contract.CurrentFileHash);
-        Assert.Equal(1, ImagesOnPage(afterFirst, 1));
         Assert.Equal(PagesOf(original), PagesOf(afterFirst));
+        Assert.True(Assert.Single(await _pki.Verifier.InspectAsync(afterFirst, Cancel)).Valid);
 
         Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, Cancel)).IsSuccess);
 
         byte[] final = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
-        Assert.Equal(2, ImagesOnPage(final, 1));
         Assert.Equal(PagesOf(original), PagesOf(final));
-        string page = TextOfPage(final, 1);
-        Assert.Contains("Ký Một", page);
-        Assert.Contains("Ký Hai", page);
-        Assert.True(final.Length > afterFirst.Length);
+        // Revision 2 nối sau revision 1: file sau là file trước cộng thêm phần đuôi, nên chữ ký Một vẫn còn hiệu lực.
+        Assert.Equal(afterFirst, final[..afterFirst.Length]);
+        IReadOnlyList<TrustSign.Application.Modules.Pki.PdfSignatureInfo> signatures = await _pki.Verifier.InspectAsync(final, Cancel);
+        Assert.Equal(["Ký Một", "Ký Hai"], signatures.Select(x => x.SignerName));
+        Assert.All(signatures, x => Assert.True(x.Valid));
+        Assert.Equal(2, _pki.Repository.Issued.Count);
+
+        ContractDetailDto shown = (await _contractService.GetByIdAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, Cancel)).Value;
+        Assert.Equal(["k1@a.vn", "k2@b.vn"], shown.Signatures.Select(x => x.SignerEmail));
+        Assert.All(shown.Signatures, x => Assert.True(x.Valid));
 
         // Bản gốc và mã băm gốc không bao giờ đổi; người xem tài liệu qua liên kết nhận bản đã ký.
         Assert.Equal(originalHash, contract.OriginalFileHash);
@@ -533,17 +647,7 @@ public sealed class ContractFlowTests : IDisposable
         return doc.GetNumberOfPages();
     }
 
-    private static int ImagesOnPage(byte[] pdf, int page)
-    {
-        using iText.Kernel.Pdf.PdfDocument doc = new(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        return doc.GetPage(page).GetResources().GetResourceNames(iText.Kernel.Pdf.PdfName.XObject).Count;
-    }
 
-    private static string TextOfPage(byte[] pdf, int page)
-    {
-        using iText.Kernel.Pdf.PdfDocument doc = new(new iText.Kernel.Pdf.PdfReader(new MemoryStream(pdf)));
-        return iText.Kernel.Pdf.Canvas.Parser.PdfTextExtractor.GetTextFromPage(doc.GetPage(page));
-    }
 
     [Fact]
     public async Task Completion_email_goes_once_to_a_person_who_is_both_creator_and_signer()
@@ -660,6 +764,94 @@ public sealed class ContractFlowTests : IDisposable
             status: null,
             Cancel);
         Assert.Equal(2, managerList.Value.Count);
+    }
+
+    [Fact]
+    public async Task Employee_creates_from_one_off_content_without_saving_a_template()
+    {
+        Result<CreatedContractResponseDto> draft = await _contractService.CreateFromTemplateAsync(
+            _tenantA,
+            _employee1Id,
+            new CreateFromTemplateRequestDto(
+                null, "Hợp đồng từ kho mẫu", new Dictionary<string, string> { ["ten"] = "Công ty Sao Mai" },
+                Content: "Bên B của hợp đồng này là {{ten}}."),
+            Cancel);
+
+        Assert.True(draft.IsSuccess);
+        Assert.Null((await _store.FindByIdAsync(_tenantA, draft.Value.ContractId, Cancel))!.TemplateId);
+        Assert.Empty((await _templateService.ListAsync(_tenantA, Cancel)).Value);
+
+        Result<CreatedContractResponseDto> missing = await _contractService.CreateFromTemplateAsync(
+            _tenantA,
+            _employee1Id,
+            new CreateFromTemplateRequestDto(null, "Thiếu biến", null, Content: "Bên B là {{ten}}."),
+            Cancel);
+        Assert.Equal(ContractErrors.MissingTemplateVariable, missing.Error);
+    }
+
+    [Fact]
+    public async Task List_shows_the_second_signer_as_the_partner()
+    {
+        byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-DT", "Nội dung", _clock.GetUtcNow());
+        await _contractService.UploadDraftAsync(
+            _tenantA, _ownerUserId, "Hợp đồng hai bên", pdf,
+            [
+                new SetSignerItemDto("Người Duyệt", "duyet@chutin.vn", 1, Role: RecipientRole.Approver),
+                new SetSignerItemDto("Đại Diện Bên A", "a@chutin.vn", 2),
+                new SetSignerItemDto("Đối Tác Bên B", "b@partner.vn", 3),
+            ],
+            Cancel);
+
+        Result<IReadOnlyList<ContractListItemDto>> list = await _contractService.ListAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, query: null, status: null, Cancel);
+
+        Assert.Equal("Đối Tác Bên B", Assert.Single(list.Value).Partner);
+    }
+
+    [Fact]
+    public async Task Employee_contract_needs_approval_before_it_is_sent()
+    {
+        _members.All.Add(Membership.Create(_tenantA, _ownerUserId, TenantRole.TenantOwner, _clock.GetUtcNow()));
+        _members.All.Add(Membership.Create(_tenantA, _employee1Id, TenantRole.Employee, _clock.GetUtcNow()));
+        _members.All.Add(Membership.Create(_tenantA, _employee2Id, TenantRole.Employee, _clock.GetUtcNow()));
+        byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-DUYET", "Nội dung", _clock.GetUtcNow());
+        SetSignerItemDto[] signers = [new("Lê Văn C", "c@partner.vn", 1, PageNumber: 1, BoxX: 60, BoxY: 60, BoxWidth: 150, BoxHeight: 50)];
+        Guid id = (await _contractService.UploadDraftAsync(
+            _tenantA, _employee1Id, "Hợp đồng cần duyệt", pdf, signers, Cancel)).Value.ContractId;
+        var send = new SendContractRequestDto(_clock.GetUtcNow().AddDays(5));
+
+        Result direct = await _contractService.SendForSigningAsync(_tenantA, _employee1Id, TenantRole.Employee, id, send, Cancel);
+        Assert.Equal(ContractErrors.ApprovalRequired, direct.Error);
+
+        Result byOther = await _contractService.SubmitForApprovalAsync(_tenantA, _employee2Id, TenantRole.Employee, id, Cancel);
+        Assert.Equal(IdentityErrors.TenantAccessDenied, byOther.Error);
+
+        Assert.True((await _contractService.SubmitForApprovalAsync(_tenantA, _employee1Id, TenantRole.Employee, id, Cancel)).IsSuccess);
+        Contract contract = (await _store.FindByIdAsync(_tenantA, id, Cancel))!;
+        Assert.Equal(ContractStatus.PendingApproval, contract.Status);
+        Assert.Equal("owner@chutin.vn", Assert.Single(_emails.All).To);
+        Result locked = await _contractService.SetSignersAsync(
+            _tenantA, _employee1Id, TenantRole.Employee, id, new SetSignersRequestDto(signers), Cancel);
+        Assert.Equal(ContractErrors.ContractNotEditable, locked.Error);
+
+        Result selfReturn = await _contractService.ReturnForRevisionAsync(_tenantA, _employee1Id, TenantRole.Employee, id, "Sửa", Cancel);
+        Assert.Equal(IdentityErrors.TenantAccessDenied, selfReturn.Error);
+        Result noReason = await _contractService.ReturnForRevisionAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, id, "  ", Cancel);
+        Assert.Equal(ContractErrors.InvalidReturnReason, noReason.Error);
+
+        Assert.True((await _contractService.ReturnForRevisionAsync(
+            _tenantA, _ownerUserId, TenantRole.TenantOwner, id, "Sai email người ký", Cancel)).IsSuccess);
+        Assert.Equal(ContractStatus.Draft, contract.Status);
+        Assert.Equal("nv1@chutin.vn", _emails.LastSent!.To);
+        Assert.Equal(0, _quota.ConsumedCount);
+
+        Assert.True((await _contractService.SubmitForApprovalAsync(_tenantA, _employee1Id, TenantRole.Employee, id, Cancel)).IsSuccess);
+        Assert.True((await _contractService.SendForSigningAsync(
+            _tenantA, _ownerUserId, TenantRole.ContractManager, id, send, Cancel)).IsSuccess);
+        Assert.Equal(ContractStatus.Pending, contract.Status);
+        Assert.Equal(1, _quota.ConsumedCount);
+        Result again = await _contractService.ReturnForRevisionAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, id, "Muộn", Cancel);
+        Assert.Equal(ContractErrors.NotPendingApproval, again.Error);
     }
 
     [Fact]
@@ -915,6 +1107,28 @@ public sealed class ContractFlowTests : IDisposable
         public Task<bool> IsVerifiedAsync(Guid tenantId, CancellationToken cancel) => Task.FromResult(Verified);
     }
 
+    /// <summary>Luồng hợp đồng chỉ đọc danh sách thành viên (để báo người duyệt).</summary>
+    private sealed class FakeMembers : ITenantRepository
+    {
+        public List<Membership> All { get; } = [];
+
+        public Task<IReadOnlyList<Membership>> GetMembersAsync(Guid tenantId, CancellationToken cancel) =>
+            Task.FromResult<IReadOnlyList<Membership>>(All.Where(m => m.TenantId == tenantId).ToList());
+
+        public Task<Tenant?> FindByIdAsync(Guid tenantId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<bool> TaxCodeInUseAsync(string taxCode, Guid exceptTenantId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<IReadOnlyList<UserTenantMembership>> GetUserTenantsAsync(Guid userId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<Membership?> FindMembershipAsync(Guid tenantId, Guid userId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task AddTenantWithOwnerAsync(Tenant tenant, Membership ownerMembership, CancellationToken cancel) => throw new NotSupportedException();
+        public Task AddMembershipAsync(Membership membership, CancellationToken cancel) => throw new NotSupportedException();
+        public void RemoveMembership(Membership membership) => throw new NotSupportedException();
+        public Task<TenantInvitation?> FindInvitationByIdAsync(Guid invitationId, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<TenantInvitation?> FindInvitationByTokenHashAsync(string tokenHash, CancellationToken cancel) => throw new NotSupportedException();
+        public Task<IReadOnlyList<TenantInvitation>> GetPendingInvitationsAsync(Guid tenantId, DateTimeOffset now, CancellationToken cancel) => throw new NotSupportedException();
+        public Task AddInvitationAsync(TenantInvitation invitation, CancellationToken cancel) => throw new NotSupportedException();
+        public Task SaveChangesAsync(CancellationToken cancel) => throw new NotSupportedException();
+    }
+
     private sealed class InMemoryContractStore :
         IContractTemplateRepository,
         IContractRepository,
@@ -1011,6 +1225,12 @@ public sealed class ContractFlowTests : IDisposable
 
         Task<Contract?> IContractRepository.FindByIdAsync(Guid contractId, CancellationToken cancel) =>
             Task.FromResult(_contracts.FirstOrDefault(c => c.Id == contractId));
+
+        public Task<Contract?> FindByCodeAsync(Guid tenantId, string code, CancellationToken cancel) =>
+            Task.FromResult(_contracts.FirstOrDefault(c => c.TenantId == tenantId && string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase)));
+
+        public Task<Contract?> FindBySignedFileHashAsync(string sha256Hex, CancellationToken cancel) =>
+            Task.FromResult(_contracts.FirstOrDefault(c => c.HasSignedFile && c.CurrentFileHash == sha256Hex));
 
         public Task<bool> CodeExistsAsync(string code, CancellationToken cancel) =>
             Task.FromResult(_contracts.Any(c => string.Equals(c.Code, code, StringComparison.OrdinalIgnoreCase)));

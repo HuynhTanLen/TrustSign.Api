@@ -11,6 +11,14 @@ public sealed record SignatureStamp(
     DateTimeOffset SignedAt,
     byte[]? SignaturePng);
 
+/// <summary>Một lượt ký PAdES: ảnh và vị trí chữ ký, thứ tự ô ký dưới tiêu đề, tên trường và khóa ký của lượt này.</summary>
+public sealed record PadesSignRequest(
+    SignatureStamp Stamp,
+    int Slot,
+    string FieldName,
+    TrustSign.Application.Modules.Pki.SigningCredential Credential,
+    string Reason);
+
 public interface IContractPdfGenerator
 {
     /// <summary>
@@ -19,10 +27,15 @@ public interface IContractPdfGenerator
     byte[] RenderTemplateToPdf(string title, string contractCode, string renderedContent, DateTimeOffset now);
 
     /// <summary>
-    /// Đóng chữ ký của những người đã ký lên bản PDF gốc (tên và giờ ký ngay trong ô ký). Số trang giữ nguyên.
-    /// Luôn dựng lại từ bản gốc nên ký lại sau lỗi không bị đóng hai lần.
+    /// Chuẩn bị bản gốc trước chữ ký đầu tiên (vẽ cột ĐẠI DIỆN BÊN A/B cho PDF mẫu cũ). Trả lại nguyên bản nếu không cần.
     /// </summary>
-    byte[] ApplySignatures(byte[] originalPdf, IReadOnlyList<SignatureStamp> stamps);
+    byte[] PrepareForSigning(byte[] originalPdf);
+
+    /// <summary>
+    /// Nối một chữ ký PAdES-B-B vào bản PDF của lượt trước (append mode), kèm hình hiển thị là ảnh chữ ký tay
+    /// đặt đúng ô ký. Chữ ký của các lượt trước giữ nguyên hiệu lực.
+    /// </summary>
+    byte[] SignPades(byte[] pdf, PadesSignRequest request);
 
     /// <summary>Ảnh chữ ký có đọc được thành ảnh thật không (đúng chữ ký PNG chứ không chỉ đúng vài byte đầu).</summary>
     bool IsDecodableImage(byte[] image);

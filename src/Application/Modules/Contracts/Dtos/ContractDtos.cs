@@ -60,11 +60,16 @@ public sealed record ContractDetailDto(
     IReadOnlyList<ContractEventDto> Events,
     string? DocumentUrl);
 
+/// <summary>
+/// Soạn từ mẫu đã lưu (<paramref name="TemplateId"/>) hoặc từ nội dung soạn một lần (<paramref name="Content"/>,
+/// mẫu trong kho hay mẫu đã chỉnh); có Content thì không đọc và không lưu mẫu nào.
+/// </summary>
 public sealed record CreateFromTemplateRequestDto(
-    Guid TemplateId,
+    Guid? TemplateId,
     string Title,
     Dictionary<string, string>? Values,
-    IReadOnlyList<SetSignerItemDto>? Signers = null);
+    IReadOnlyList<SetSignerItemDto>? Signers = null,
+    string? Content = null);
 
 public sealed record CreatedContractResponseDto(Guid ContractId);
 
@@ -85,3 +90,5 @@ public sealed record SetSignerItemDto(
 public sealed record SetSignersRequestDto(IReadOnlyList<SetSignerItemDto> Signers);
 
 public sealed record SendContractRequestDto(DateTimeOffset DueAt);
+
+public sealed record ReturnContractRequestDto(string Reason);

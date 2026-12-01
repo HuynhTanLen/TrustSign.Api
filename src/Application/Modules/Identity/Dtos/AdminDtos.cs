@@ -17,6 +17,22 @@ public sealed record AdminTenantListItemDto(
 
 public sealed record AdminRejectVerificationRequestDto(string? Reason);
 
+public sealed record PlanSubscriptionsDto(string PlanName, decimal Price, int Count);
+
+public sealed record MonthAmountDto(string Month, decimal Amount);
+
+/// <summary>Thống kê nền tảng cho quản trị viên (F26, RPT-02).</summary>
+public sealed record AdminStatsDto(
+    int Tenants,
+    int NewTenantsThisMonth,
+    decimal RevenueThisMonth,
+    int PaidInvoicesThisMonth,
+    IReadOnlyList<PlanSubscriptionsDto> SubscriptionsByPlan,
+    int CertificatesIssued,
+    int CertificatesRevoked,
+    IReadOnlyList<MonthAmountDto> Revenue12m,
+    IReadOnlyList<AdminTenantListItemDto> RecentTenants);
+
 /// <summary>Trạng thái xác thực pháp nhân của một doanh nghiệp, kèm việc đã có giấy đăng ký kinh doanh để xem hay chưa.</summary>
 public sealed record AdminVerificationDto(
     string Status,

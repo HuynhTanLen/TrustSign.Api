@@ -421,6 +421,9 @@ public sealed class SubscriptionFlowTests
         }
 
         // IInvoiceRepository
+        public Task<IReadOnlyList<Invoice>> ListPaidSinceAsync(DateTimeOffset since, CancellationToken cancel) =>
+            Task.FromResult<IReadOnlyList<Invoice>>(_invoices.Where(i => i.Status == InvoiceStatus.Paid && i.PaidAt >= since).ToList());
+
         public Task<Invoice?> FindByCodeAsync(string code, CancellationToken cancel) =>
             Task.FromResult(_invoices.FirstOrDefault(i => string.Equals(i.Code, code, StringComparison.OrdinalIgnoreCase)));
 
