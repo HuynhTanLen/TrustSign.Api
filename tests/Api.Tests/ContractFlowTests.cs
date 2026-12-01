@@ -333,8 +333,8 @@ public sealed class ContractFlowTests : IDisposable
             validPdf,
             null, Cancel);
 
-        // Cấu hình vượt quá 5 người ký -> báo lỗi
-        List<SetSignerItemDto> sixSigners = Enumerable.Range(1, 6)
+        // Cấu hình vượt quá 6 người ký -> báo lỗi
+        List<SetSignerItemDto> sevenSigners = Enumerable.Range(1, 7)
             .Select(i => new SetSignerItemDto($"Người ký {i}", $"s{i}@test.vn", i))
             .ToList();
         Result tooMany = await _contractService.SetSignersAsync(
@@ -342,7 +342,7 @@ public sealed class ContractFlowTests : IDisposable
             _ownerUserId,
             TenantRole.TenantOwner,
             draft.Value.ContractId,
-            new SetSignersRequestDto(sixSigners),
+            new SetSignersRequestDto(sevenSigners),
             Cancel);
         Assert.True(tooMany.IsFailure);
         Assert.Equal(ContractErrors.InvalidSigners.Code, tooMany.Error.Code);

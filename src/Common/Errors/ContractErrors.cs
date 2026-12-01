@@ -25,7 +25,7 @@ public static class ContractErrors
         Error.Validation("Contract.NotEditable", "Chỉ có thể chỉnh sửa hợp đồng khi đang ở trạng thái Nháp.");
 
     public static readonly Error InvalidSigners =
-        Error.Validation("Contract.InvalidSigners", "Hợp đồng phải có từ 1 đến 5 người nhận với đầy đủ họ tên và địa chỉ email hợp lệ.");
+        Error.Validation("Contract.InvalidSigners", "Hợp đồng phải có từ 1 đến 6 người nhận với đầy đủ họ tên và địa chỉ email hợp lệ.");
 
     public static Error InvalidSignerName(int order) =>
         Error.Validation("Contract.InvalidSignerName", $"Người nhận thứ {order}: họ tên phải từ 1 đến 100 ký tự.");
@@ -88,5 +88,5 @@ public static class ContractErrors
         Error.Validation("Contract.NotCoordinator", "Người nhận này không có quyền điều phối.");
 
     public static readonly Error InvalidCoordination =
-        Error.Validation("Contract.InvalidCoordination", "Cần khai báo đúng một người ký bên đối tác (người này vừa duyệt vừa ký); tổng số người nhận của hợp đồng tối đa 5.");
+        Error.Validation("Contract.InvalidCoordination", "Cần khai báo đúng một người ký bên đối tác (người này vừa duyệt vừa ký); tổng số người nhận của hợp đồng tối đa 6.");
 }

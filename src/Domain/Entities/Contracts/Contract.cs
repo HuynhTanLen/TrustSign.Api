@@ -23,7 +23,8 @@ public sealed record ContractSignerSpec(
 /// </summary>
 public sealed class Contract
 {
-    public const int MaxSigners = 5;
+    // Đủ cho Bên A và liên danh 5 công ty cùng ký.
+    public const int MaxSigners = 6;
     public const long MaxPdfSizeBytes = 10 * 1024 * 1024; // 10 MB
 
     private readonly List<ContractSigner> _signers = [];
