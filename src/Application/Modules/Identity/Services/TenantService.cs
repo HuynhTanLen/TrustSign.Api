@@ -55,9 +55,26 @@ internal sealed class TenantService(
             return IdentityErrors.InvalidPhoneNumber;
         }
 
+        if (!string.IsNullOrWhiteSpace(request.RepresentativeName) && request.RepresentativeName.Trim().Length > 100)
+        {
+            return IdentityErrors.InvalidRepresentativeName;
+        }
+
         if (!string.IsNullOrWhiteSpace(request.RepresentativeTitle) && request.RepresentativeTitle.Trim().Length > 100)
         {
             return IdentityErrors.InvalidRepresentativeTitle;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.RepresentativeEmail) && !EmailValidator.IsValid(request.RepresentativeEmail))
+        {
+            return IdentityErrors.InvalidRepresentativeEmail;
+        }
+
+        Tenant.Signatory? signatory = SignatoryOf(
+            request.SignatorySameAsRepresentative, request.SignatoryName, request.SignatoryTitle, request.SignatoryEmail, request.SignatoryAuthorization);
+        if (Tenant.ValidateSignatory(signatory) is { } signatoryError)
+        {
+            return signatoryError;
         }
 
         User? user = await users.FindByIdAsync(userId, cancel);
@@ -66,10 +83,9 @@ internal sealed class TenantService(
             return IdentityErrors.SessionInvalid;
         }
 
-        // Người tạo doanh nghiệp chính là người đại diện, nên phải xác minh danh tính trước và lấy họ tên trên CCCD,
-        // không nhận tên người đại diện do client tự gõ.
-        string? representativeName = await identityChecker.GetVerifiedFullNameAsync(userId, cancel);
-        if (representativeName is null)
+        // Người tạo là người giữ tài khoản (thường là người quản lý hợp đồng), không nhất thiết là người đại diện pháp luật:
+        // vẫn phải xác minh danh tính để biết ai thao tác, còn người đại diện thì nhập theo giấy ĐKKD.
+        if (await identityChecker.GetVerifiedFullNameAsync(userId, cancel) is null)
         {
             return IdentityErrors.IdentityNotVerifiedForTenant;
         }
@@ -82,9 +98,11 @@ internal sealed class TenantService(
             request.ContactEmail,
             user.Id,
             now,
-            representativeName,
+            request.RepresentativeName,
             request.RepresentativeTitle,
-            request.Phone);
+            request.Phone,
+            request.RepresentativeEmail,
+            signatory);
 
         Membership ownerMembership = Membership.Create(tenant.Id, user.Id, TenantRole.TenantOwner, now);
         await tenants.AddTenantWithOwnerAsync(tenant, ownerMembership, cancel);
@@ -132,17 +150,16 @@ internal sealed class TenantService(
             return IdentityErrors.TenantAccessDenied;
         }
 
-        // Người đại diện chốt lúc tạo doanh nghiệp; chủ khác sửa thông tin không được đè. Chỉ lấy từ eKYC khi còn trống (dữ liệu cũ).
-        string? representativeName = tenant.RepresentativeName ?? await identityChecker.GetVerifiedFullNameAsync(actorUserId, cancel);
-
         Result updateResult = tenant.Update(
             request.Name,
             request.TaxCode,
             request.Address,
             request.ContactEmail,
             request.Phone,
-            representativeName,
-            request.RepresentativeTitle);
+            request.RepresentativeName,
+            request.RepresentativeTitle,
+            request.RepresentativeEmail,
+            SignatoryOf(request.SignatorySameAsRepresentative, request.SignatoryName, request.SignatoryTitle, request.SignatoryEmail, request.SignatoryAuthorization));
 
         if (updateResult.IsFailure)
         {
@@ -531,5 +548,15 @@ internal sealed class TenantService(
         tenant.RepresentativeTitle,
         tenant.Phone,
         tenant.VerificationStatus.ToString(),
-        tenant.VerificationRejectReason);
+        tenant.VerificationRejectReason,
+        tenant.RepresentativeEmail,
+        tenant.SignatorySameAsRepresentative,
+        tenant.SignatoryName,
+        tenant.SignatoryTitle,
+        tenant.SignatoryEmail,
+        tenant.SignatoryAuthorization);
+
+    /// <summary>Trùng người đại diện thì không có người ký riêng, các trường người ký client gửi kèm bị bỏ qua.</summary>
+    private static Tenant.Signatory? SignatoryOf(bool sameAsRepresentative, string? name, string? title, string? email, string? authorization) =>
+        sameAsRepresentative ? null : new Tenant.Signatory(name, title, email, authorization);
 }

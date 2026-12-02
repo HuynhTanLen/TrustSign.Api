@@ -36,8 +36,8 @@ public interface IContractRepository
 
     Task ReplaceSignersAsync(Contract contract, IReadOnlyList<ContractSigner> newSigners, CancellationToken cancel);
 
-    /// <summary>Quét và chuyển trạng thái các hợp đồng quá hạn sang Expired.</summary>
-    Task<int> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel);
+    /// <summary>Quét và chuyển trạng thái các hợp đồng quá hạn sang Expired; trả các hợp đồng vừa đổi để báo người tạo.</summary>
+    Task<IReadOnlyList<Contract>> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel);
 
     Task SaveChangesAsync(CancellationToken cancel);
 }

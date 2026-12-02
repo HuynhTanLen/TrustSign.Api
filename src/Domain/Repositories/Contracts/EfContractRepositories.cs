@@ -107,11 +107,21 @@ internal sealed class EfContractRepository(TrustSignDbContext db) : IContractRep
         await db.SaveChangesAsync(cancel);
     }
 
-    public Task<int> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel) =>
-        db.Contracts
+    public async Task<IReadOnlyList<Contract>> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel)
+    {
+        List<Contract> due = await db.Contracts
             .Where(c => (c.Status == ContractStatus.Pending || c.Status == ContractStatus.Signing) &&
                         c.DueAt != null && c.DueAt <= now)
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, ContractStatus.Expired), cancel);
+            .ToListAsync(cancel);
+        foreach (Contract contract in due)
+        {
+            contract.MarkExpiredIfDue(now);
+        }
+
+        // Lưu qua change tracker để concurrency token chặn hợp đồng vừa bị hủy giữa chừng; lỗi thì lượt quét sau thử lại.
+        await db.SaveChangesAsync(cancel);
+        return due;
+    }
 
     public Task SaveChangesAsync(CancellationToken cancel) => db.SaveChangesAsync(cancel);
 }

@@ -93,11 +93,16 @@ public interface IContractService
         string token,
         CancellationToken cancel = default);
 
+    /// <param name="agreed">Người ký xác nhận đã đọc và đồng ý; false thì từ chối ghi nhận.</param>
     Task<Result> ProcessSignOrApproveAsync(
         Guid contractId,
         Guid signerId,
         string? signaturePng,
+        bool agreed,
         CancellationToken cancel = default);
+
+    /// <summary>Chuyển các hợp đồng quá hạn sang Hết hạn và báo người tạo; tiến trình nền gọi định kỳ. Trả số hợp đồng vừa hết hạn.</summary>
+    Task<int> ExpireDueAsync(CancellationToken cancel = default);
 
     /// <summary>Người điều phối khai báo người duyệt/ký của bên mình rồi chuyển lượt cho người đầu tiên.</summary>
     Task<Result> CoordinateAsync(

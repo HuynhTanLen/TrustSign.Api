@@ -505,8 +505,8 @@ public sealed class ContractFlowTests : IDisposable
         Assert.True((await _contractService.SendForSigningAsync(
             _tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, new SendContractRequestDto(_clock.GetUtcNow().AddDays(3)), Cancel)).IsSuccess);
         Contract contract = (await ((IContractRepository)_store).FindByIdAsync(_tenantA, contractId, Cancel))!;
-        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, Cancel)).IsSuccess);
-        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, Cancel)).IsSuccess);
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, true, Cancel)).IsSuccess);
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, true, Cancel)).IsSuccess);
         byte[] signed = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
 
         ISubscriptionService subscriptions = Stub.Create<ISubscriptionService>(new()
@@ -582,7 +582,7 @@ public sealed class ContractFlowTests : IDisposable
         string originalHash = contract.OriginalFileHash;
         Assert.False(contract.HasSignedFile);
 
-        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, Cancel)).IsSuccess);
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, true, Cancel)).IsSuccess);
 
         Assert.True(contract.HasSignedFile);
         byte[] afterFirst = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
@@ -590,7 +590,7 @@ public sealed class ContractFlowTests : IDisposable
         Assert.Equal(PagesOf(original), PagesOf(afterFirst));
         Assert.True(Assert.Single(await _pki.Verifier.InspectAsync(afterFirst, Cancel)).Valid);
 
-        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, Cancel)).IsSuccess);
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[1].Id, TestSignaturePng, true, Cancel)).IsSuccess);
 
         byte[] final = (await _fileStorage.ReadAsync(contract.SignedStorageKey, Cancel))!;
         Assert.Equal(PagesOf(original), PagesOf(final));
@@ -634,7 +634,7 @@ public sealed class ContractFlowTests : IDisposable
         Contract contract = (await repo.FindByIdAsync(_tenantA, contractId, Cancel))!;
         string fake = "data:image/png;base64," + Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]);
 
-        Result result = await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, fake, Cancel);
+        Result result = await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, fake, true, Cancel);
 
         Assert.Equal(SigningErrors.SignatureImageInvalid, result.Error);
         Assert.Equal(SignerStatus.Current, contract.Signers[0].Status);
@@ -662,7 +662,7 @@ public sealed class ContractFlowTests : IDisposable
         IContractRepository repo = _store;
         Contract contract = (await repo.FindByIdAsync(_tenantA, contractId, Cancel))!;
 
-        await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, Cancel);
+        await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, true, Cancel);
 
         Assert.Single(_emails.All, m => m.Subject.Contains("Hợp đồng đã hoàn tất", StringComparison.Ordinal));
     }
@@ -933,16 +933,16 @@ public sealed class ContractFlowTests : IDisposable
         ContractSigner s4 = contract.Signers.First(s => s.SignOrder == 4);
 
         // Lượt 1: Signer 1 ký -> chuyển lượt sang Approver 2
-        Result noSignature = await _contractService.ProcessSignOrApproveAsync(contractId, s1.Id, null, Cancel);
+        Result noSignature = await _contractService.ProcessSignOrApproveAsync(contractId, s1.Id, null, true, Cancel);
         Assert.Equal(SigningErrors.SignatureImageInvalid, noSignature.Error);
 
-        Result sign1 = await _contractService.ProcessSignOrApproveAsync(contractId, s1.Id, TestSignaturePng, Cancel);
+        Result sign1 = await _contractService.ProcessSignOrApproveAsync(contractId, s1.Id, TestSignaturePng, true, Cancel);
         Assert.True(sign1.IsSuccess);
         Assert.NotNull(await _fileStorage.ReadAsync(s1.SignatureStorageKey!, Cancel));
 
         // Bấm ký lần 2: thành công nhưng không thêm sự kiện hay chuyển lượt (TC07)
         int eventsBefore = _audit.Events.Count;
-        Result sign1Again = await _contractService.ProcessSignOrApproveAsync(contractId, s1.Id, TestSignaturePng, Cancel);
+        Result sign1Again = await _contractService.ProcessSignOrApproveAsync(contractId, s1.Id, TestSignaturePng, true, Cancel);
         Assert.True(sign1Again.IsSuccess);
         Assert.Equal(eventsBefore, _audit.Events.Count);
 
@@ -953,7 +953,7 @@ public sealed class ContractFlowTests : IDisposable
         Assert.Equal(SignerStatus.Waiting.ToString(), detail2.Value.Signers[2].Status);
 
         // Lượt 2: Approver 2 duyệt -> chuyển lượt sang Signer 3
-        Result approve2 = await _contractService.ProcessSignOrApproveAsync(contractId, s2.Id, null, Cancel);
+        Result approve2 = await _contractService.ProcessSignOrApproveAsync(contractId, s2.Id, null, true, Cancel);
         Assert.True(approve2.IsSuccess);
 
         Result<ContractDetailDto> detail3 = await _contractService.GetByIdAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, Cancel);
@@ -961,7 +961,7 @@ public sealed class ContractFlowTests : IDisposable
         Assert.Equal(SignerStatus.Current.ToString(), detail3.Value.Signers[2].Status);
 
         // Lượt 3: Signer 3 ký -> người ký/duyệt cuối cùng -> Hợp đồng hoàn tất (Completed), gửi email cho người nhận Cc (s4)
-        Result sign3 = await _contractService.ProcessSignOrApproveAsync(contractId, s3.Id, TestSignaturePng, Cancel);
+        Result sign3 = await _contractService.ProcessSignOrApproveAsync(contractId, s3.Id, TestSignaturePng, true, Cancel);
         Assert.True(sign3.IsSuccess);
 
         Result<ContractDetailDto> detailDone = await _contractService.GetByIdAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, Cancel);
@@ -992,6 +992,75 @@ public sealed class ContractFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task Creator_is_told_after_each_turn_and_emails_print_vietnam_time()
+    {
+        Guid contractId = await SendTwoSignerContractAsync(dueAt: _clock.GetUtcNow().AddDays(3));
+
+        // Hạn 03/11/2026 09:00 UTC là 16:00 giờ Việt Nam, giao diện cũng hiển thị 16:00.
+        EmailMessage invite = Assert.Single(_emails.All, e => e.To == "gd@a.vn");
+        Assert.Contains("03/11/2026 16:00", invite.HtmlBody);
+        Assert.DoesNotContain("03/11/2026 09:00", invite.HtmlBody);
+
+        Contract contract = (await _store.FindByIdAsync(_tenantA, contractId, Cancel))!;
+        _clock.Current = _clock.Current.AddHours(1);
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, true, Cancel)).IsSuccess);
+
+        EmailMessage progress = Assert.Single(_emails.All, e => e.To == "owner@chutin.vn");
+        Assert.Contains("Đã ký lượt #1", progress.Subject);
+        string body = System.Net.WebUtility.HtmlDecode(progress.HtmlBody);
+        Assert.Contains("Giám đốc A", body);
+        Assert.Contains("Đối tác B", body);
+        Assert.Contains("31/10/2026 17:00", body);
+        Assert.Contains(_emails.All, e => e.To == "b@b.vn" && e.Subject.Contains("Mời ký"));
+    }
+
+    [Fact]
+    public async Task Signing_without_agreeing_is_refused_and_the_log_records_the_agreement()
+    {
+        Guid contractId = await SendTwoSignerContractAsync(dueAt: _clock.GetUtcNow().AddDays(3));
+        Contract contract = (await _store.FindByIdAsync(_tenantA, contractId, Cancel))!;
+
+        Result refused = await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, false, Cancel);
+        Assert.Equal(SigningErrors.ConsentRequired, refused.Error);
+        Assert.Equal(SignerStatus.Current, contract.Signers[0].Status);
+
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, true, Cancel)).IsSuccess);
+        ContractDetailDto detail = (await _contractService.GetByIdAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, Cancel)).Value;
+        Assert.Contains(detail.Events, e => e.Title == "Ký hợp đồng" && e.Detail.Contains("đã đọc toàn bộ hợp đồng, đồng ý"));
+    }
+
+    [Fact]
+    public async Task Expired_contract_emails_the_creator_with_the_vietnam_due_time()
+    {
+        Guid contractId = await SendTwoSignerContractAsync(dueAt: _clock.GetUtcNow().AddDays(3));
+        _emails.All.Clear();
+
+        Assert.Equal(0, await _contractService.ExpireDueAsync(Cancel));
+        _clock.Current = _clock.Current.AddDays(4);
+        Assert.Equal(1, await _contractService.ExpireDueAsync(Cancel));
+
+        Contract contract = (await _store.FindByIdAsync(_tenantA, contractId, Cancel))!;
+        Assert.Equal(ContractStatus.Expired, contract.Status);
+        EmailMessage expired = Assert.Single(_emails.All);
+        Assert.Equal("owner@chutin.vn", expired.To);
+        Assert.Contains("hết hạn ký", expired.Subject);
+        Assert.Contains("03/11/2026 16:00", expired.HtmlBody);
+
+        Assert.Equal(0, await _contractService.ExpireDueAsync(Cancel));
+    }
+
+    private async Task<Guid> SendTwoSignerContractAsync(DateTimeOffset dueAt)
+    {
+        byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-TWO", "Nội dung", _clock.GetUtcNow());
+        Guid contractId = (await _contractService.UploadDraftAsync(_tenantA, _ownerUserId, "HĐ hai bên", pdf, [
+            new SetSignerItemDto("Giám đốc A", "gd@a.vn", 1, PageNumber: 1, BoxX: 60, BoxY: 60, BoxWidth: 150, BoxHeight: 50),
+            new SetSignerItemDto("Đối tác B", "b@b.vn", 2, PageNumber: 1, BoxX: 350, BoxY: 60, BoxWidth: 150, BoxHeight: 50),
+        ], Cancel)).Value.ContractId;
+        Assert.True((await _contractService.SendForSigningAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, new SendContractRequestDto(dueAt), Cancel)).IsSuccess);
+        return contractId;
+    }
+
+    [Fact]
     public async Task Coordinator_names_partner_signer_who_gets_invited_and_timeline_shows_coordination()
     {
         byte[] pdf = _pdfGenerator.RenderTemplateToPdf("HĐ", "HD-COORD", "Nội dung", _clock.GetUtcNow());
@@ -1002,9 +1071,8 @@ public sealed class ContractFlowTests : IDisposable
         Assert.True((await _contractService.SendForSigningAsync(_tenantA, _ownerUserId, TenantRole.TenantOwner, contractId, new SendContractRequestDto(_clock.GetUtcNow().AddDays(3)), Cancel)).IsSuccess);
 
         Contract contract = (await _store.FindByIdAsync(_tenantA, contractId, Cancel))!;
-        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, Cancel)).IsSuccess);
-        Assert.Equal("tu@b.vn", _emails.LastSent!.To);
-        Assert.Contains("Mời điều phối", _emails.LastSent.Subject);
+        Assert.True((await _contractService.ProcessSignOrApproveAsync(contractId, contract.Signers[0].Id, TestSignaturePng, true, Cancel)).IsSuccess);
+        Assert.Contains(_emails.All, e => e.To == "tu@b.vn" && e.Subject.Contains("Mời điều phối"));
 
         Guid coordinatorId = contract.Signers.Single(s => s.Role == RecipientRole.Coordinator).Id;
         IReadOnlyList<SetSignerItemDto> partySide = [
@@ -1241,16 +1309,8 @@ public sealed class ContractFlowTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public Task<int> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel)
-        {
-            int count = 0;
-            foreach (var c in _contracts.Where(c => (c.Status == ContractStatus.Pending || c.Status == ContractStatus.Signing) && c.DueAt != null && c.DueAt <= now))
-            {
-                c.MarkExpiredIfDue(now);
-                count++;
-            }
-            return Task.FromResult(count);
-        }
+        public Task<IReadOnlyList<Contract>> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel) =>
+            Task.FromResult<IReadOnlyList<Contract>>(_contracts.Where(c => c.MarkExpiredIfDue(now)).ToList());
 
         public Task ReplaceSignersAsync(Contract contract, IReadOnlyList<ContractSigner> newSigners, CancellationToken cancel) =>
             Task.CompletedTask;

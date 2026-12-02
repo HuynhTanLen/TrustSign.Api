@@ -2,7 +2,8 @@ namespace TrustSign.Application.Modules.Signing;
 
 public sealed record VerifySigningOtpRequestDto(string Code);
 
-public sealed record SignContractRequestDto(string? SignaturePng, string? IdempotencyKey);
+/// <param name="Agreed">Người ký đánh dấu "đã đọc toàn bộ hợp đồng và đồng ý"; thiếu thì không ghi nhận chữ ký.</param>
+public sealed record SignContractRequestDto(string? SignaturePng, string? IdempotencyKey, bool Agreed = false);
 
 public sealed record DeclineContractRequestDto(string? Reason);
 

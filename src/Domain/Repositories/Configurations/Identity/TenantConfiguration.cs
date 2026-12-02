@@ -18,6 +18,11 @@ internal sealed class TenantConfiguration : IEntityTypeConfiguration<Tenant>
         builder.Property(tenant => tenant.ContactEmail).HasMaxLength(254);
         builder.Property(tenant => tenant.RepresentativeName).HasMaxLength(100);
         builder.Property(tenant => tenant.RepresentativeTitle).HasMaxLength(100);
+        builder.Property(tenant => tenant.RepresentativeEmail).HasMaxLength(254);
+        builder.Property(tenant => tenant.SignatoryName).HasMaxLength(100);
+        builder.Property(tenant => tenant.SignatoryTitle).HasMaxLength(100);
+        builder.Property(tenant => tenant.SignatoryEmail).HasMaxLength(254);
+        builder.Property(tenant => tenant.SignatoryAuthorization).HasMaxLength(Tenant.MaxSignatoryAuthorizationLength);
         builder.Property(tenant => tenant.Phone).HasMaxLength(32);
         builder.Property(tenant => tenant.LockReason).HasMaxLength(500);
         builder.Property(tenant => tenant.Status).HasConversion<string>().HasMaxLength(16);

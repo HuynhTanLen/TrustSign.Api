@@ -58,12 +58,12 @@ public sealed class SubscriptionExpirationWorker(
         using IServiceScope scope = scopeFactory.CreateScope();
         var subscriptions = scope.ServiceProvider.GetRequiredService<ISubscriptionRepository>();
         var invoices = scope.ServiceProvider.GetRequiredService<IInvoiceRepository>();
-        var contracts = scope.ServiceProvider.GetRequiredService<TrustSign.Domain.IRepositories.Contracts.IContractRepository>();
+        var contracts = scope.ServiceProvider.GetRequiredService<TrustSign.Application.Modules.Contracts.IContractService>();
 
         DateTimeOffset now = timeProvider.GetUtcNow();
         int expiredSubs = await subscriptions.ExpireDueAsync(now, cancel);
         int expiredInvoices = await invoices.ExpireDueAsync(now, cancel);
-        int expiredContracts = await contracts.ExpireDueAsync(now, cancel);
+        int expiredContracts = await contracts.ExpireDueAsync(cancel);
 
         if (expiredSubs > 0 || expiredInvoices > 0 || expiredContracts > 0)
         {

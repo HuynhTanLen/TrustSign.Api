@@ -182,6 +182,12 @@ namespace TrustSign.Domain.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("title");
 
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.HasKey("Id")
                         .HasName("pk_contracts");
 
@@ -727,6 +733,11 @@ namespace TrustSign.Domain.Migrations
                         .HasColumnType("character varying(32)")
                         .HasColumnName("phone");
 
+                    b.Property<string>("RepresentativeEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)")
+                        .HasColumnName("representative_email");
+
                     b.Property<string>("RepresentativeName")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
@@ -736,6 +747,30 @@ namespace TrustSign.Domain.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("representative_title");
+
+                    b.Property<string>("SignatoryAuthorization")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("signatory_authorization");
+
+                    b.Property<string>("SignatoryEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)")
+                        .HasColumnName("signatory_email");
+
+                    b.Property<string>("SignatoryName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("signatory_name");
+
+                    b.Property<bool>("SignatorySameAsRepresentative")
+                        .HasColumnType("boolean")
+                        .HasColumnName("signatory_same_as_representative");
+
+                    b.Property<string>("SignatoryTitle")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("signatory_title");
 
                     b.Property<string>("Status")
                         .IsRequired()

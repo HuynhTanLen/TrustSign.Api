@@ -478,7 +478,7 @@ internal sealed class ContractService(
         }
     }
 
-    /// <summary>Email nội bộ của bước duyệt; gửi lỗi chỉ ghi log để không chặn thao tác đã lưu.</summary>
+    /// <summary>Email nội bộ (duyệt, tiến độ ký, hết hạn) có nút vào hệ thống; gửi lỗi chỉ ghi log để không chặn thao tác đã lưu.</summary>
     private async Task TrySendApprovalEmailAsync(
         Contract contract,
         User recipient,
@@ -505,7 +505,7 @@ internal sealed class ContractService(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Không gửi được email duyệt hợp đồng {ContractCode} tới {Email}", contract.Code, recipient.Email);
+            logger.LogWarning(ex, "Không gửi được email nội bộ hợp đồng {ContractCode} tới {Email}", contract.Code, recipient.Email);
         }
     }
 
@@ -649,8 +649,15 @@ internal sealed class ContractService(
         Guid contractId,
         Guid signerId,
         string? signaturePng,
+        bool agreed,
         CancellationToken cancel = default)
     {
+        // Bày tỏ ý chí rõ ràng trước khi ghi nhận chữ ký: người ký phải đánh dấu đã đọc và đồng ý.
+        if (!agreed)
+        {
+            return SigningErrors.ConsentRequired;
+        }
+
         Contract? contract = await contracts.FindByIdAsync(contractId, cancel);
         if (contract is null)
         {
@@ -707,7 +714,7 @@ internal sealed class ContractService(
             contract,
             null,
             isApprover ? "contract.approved" : "contract.signed",
-            $"Lượt #{signer.SignOrder}: {signer.FullName} ({signer.Email}) đã {(isApprover ? "duyệt" : "ký")}",
+            $"Lượt #{signer.SignOrder}: {signer.FullName} ({signer.Email}) xác nhận đã đọc toàn bộ hợp đồng, đồng ý và đã {(isApprover ? "duyệt" : "ký")}",
             cancel);
 
         if (contract.Status == ContractStatus.Completed)
@@ -725,9 +732,54 @@ internal sealed class ContractService(
         else if (contract.Signers.FirstOrDefault(s => s.Status == SignerStatus.Current) is { } next)
         {
             await TrySendFirstSignerNotificationAsync(contract, next, cancel);
+            await NotifyCreatorProgressAsync(contract, signer, next, cancel);
         }
 
         return Result.Success();
+    }
+
+    /// <summary>Người tạo (người quản lý hợp đồng) được báo từng lượt xong; bỏ qua khi chính họ vừa ký.</summary>
+    private async Task NotifyCreatorProgressAsync(Contract contract, ContractSigner done, ContractSigner next, CancellationToken cancel)
+    {
+        if (await users.FindByIdAsync(contract.CreatedByUserId, cancel) is not { } creator ||
+            string.Equals(creator.Email, done.Email, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        string action = done.Role == RecipientRole.Approver ? "duyệt" : "ký";
+        await TrySendApprovalEmailAsync(
+            contract,
+            creator,
+            $"Đã {action} lượt #{done.SignOrder}",
+            $"<strong>{WebUtility.HtmlEncode(done.FullName)}</strong> ({WebUtility.HtmlEncode(done.Email)}) đã {action} lúc {VietnamTime.Format(done.SignedAt ?? timeProvider.GetUtcNow())}.<br/>" +
+            $"Lượt tiếp theo: #{next.SignOrder} <strong>{WebUtility.HtmlEncode(next.FullName)}</strong> ({WebUtility.HtmlEncode(next.Email)}, {RoleLabel(next.Role)}). Hệ thống đã gửi email mời cho người này.",
+            cancel);
+    }
+
+    public async Task<int> ExpireDueAsync(CancellationToken cancel = default)
+    {
+        IReadOnlyList<Contract> expired = await contracts.ExpireDueAsync(timeProvider.GetUtcNow(), cancel);
+        if (expired.Count == 0)
+        {
+            return 0;
+        }
+
+        IReadOnlyDictionary<Guid, User> creators = await users.FindByIdsAsync(expired.Select(c => c.CreatedByUserId).Distinct().ToArray(), cancel);
+        foreach (Contract contract in expired)
+        {
+            if (creators.TryGetValue(contract.CreatedByUserId, out User? creator))
+            {
+                await TrySendApprovalEmailAsync(
+                    contract,
+                    creator,
+                    "Hợp đồng đã hết hạn ký",
+                    $"Đã quá hạn ký ({VietnamTime.Format(contract.DueAt!.Value)}) mà các bên chưa ký đủ, nên hợp đồng đã đóng lại và không ký tiếp được. Nếu vẫn cần, hãy soạn và gửi lại bản mới.",
+                    cancel);
+            }
+        }
+
+        return expired.Count;
     }
 
     public async Task<Result> CoordinateAsync(
@@ -967,7 +1019,7 @@ internal sealed class ContractService(
                   <h2 style="color:#1b3a5c;margin-bottom:12px;">Yêu cầu {roleLabel} hợp đồng điện tử</h2>
                   <p>Xin chào <strong>{safeSigner}</strong>,</p>
                   <p>Bạn được mời {roleLabel} hợp đồng <strong>{safeTitle}</strong> (Mã: <code>{contract.Code}</code>) trên nền tảng Chữ Tín (TrustSign).</p>
-                  <p>Hạn xử lý: <strong>{contract.DueAt:dd/MM/yyyy HH:mm}</strong></p>
+                  <p>Hạn xử lý: <strong>{(contract.DueAt is { } dueAt ? VietnamTime.Format(dueAt) : "không giới hạn")}</strong></p>
                   <p style="margin:24px 0;">
                     <a href="{signUrl}" style="background:#1b3a5c;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:4px;display:inline-block;font-weight:600;">
                       Xem và {roleLabel} hợp đồng

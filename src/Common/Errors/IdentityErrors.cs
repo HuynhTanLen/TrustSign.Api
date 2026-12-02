@@ -69,6 +69,21 @@ public static class IdentityErrors
     public static readonly Error InvalidRepresentativeTitle =
         Error.Validation("Tenant.InvalidRepresentativeTitle", "Chức vụ người đại diện tối đa 100 ký tự.");
 
+    public static readonly Error InvalidRepresentativeEmail =
+        Error.Validation("Tenant.InvalidRepresentativeEmail", "Email người đại diện không hợp lệ.");
+
+    public static readonly Error InvalidSignatoryName =
+        Error.Validation("Tenant.InvalidSignatoryName", "Nhập họ tên người ký (tối đa 100 ký tự).");
+
+    public static readonly Error InvalidSignatoryTitle =
+        Error.Validation("Tenant.InvalidSignatoryTitle", "Nhập chức vụ người ký (tối đa 100 ký tự).");
+
+    public static readonly Error InvalidSignatoryEmail =
+        Error.Validation("Tenant.InvalidSignatoryEmail", "Email người ký không hợp lệ.");
+
+    public static readonly Error InvalidSignatoryAuthorization =
+        Error.Validation("Tenant.InvalidSignatoryAuthorization", "Nhập căn cứ ủy quyền của người ký (tối đa 200 ký tự), ví dụ số giấy ủy quyền.");
+
     public static readonly Error TenantNotFound =
         Error.NotFound("Tenant.NotFound", "Không tìm thấy doanh nghiệp.");
 

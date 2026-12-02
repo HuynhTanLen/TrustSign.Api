@@ -15,7 +15,7 @@ public interface ISigningSessionService
 
     Result<OtpVerificationDto> VerifyOtp(string token, string? code);
 
-    Task<Result> SignAsync(string token, string? signaturePng, CancellationToken cancel);
+    Task<Result> SignAsync(string token, string? signaturePng, bool agreed, CancellationToken cancel);
 
     Task<Result> CoordinateAsync(string token, IReadOnlyList<SetSignerItemDto>? recipients, CancellationToken cancel);
 

@@ -25,6 +25,24 @@ public sealed class Tenant
 
     public string? RepresentativeTitle { get; private set; }
 
+    /// <summary>Email người đại diện pháp luật (thường là giám đốc): người ký Bên A mặc định, không cần tài khoản.</summary>
+    public string? RepresentativeEmail { get; private set; }
+
+    /// <summary>
+    /// Người ký hợp đồng mặc định trùng người đại diện pháp luật. False khi người ký là người được ủy quyền: khi đó bốn trường
+    /// Signatory* bắt buộc; true thì chúng để null.
+    /// </summary>
+    public bool SignatorySameAsRepresentative { get; private set; } = true;
+
+    public string? SignatoryName { get; private set; }
+
+    public string? SignatoryTitle { get; private set; }
+
+    public string? SignatoryEmail { get; private set; }
+
+    /// <summary>Căn cứ ủy quyền, chữ tự do, ví dụ "Giấy ủy quyền số 01/2026/UQ ngày 02/12/2026".</summary>
+    public string? SignatoryAuthorization { get; private set; }
+
     public string? Phone { get; private set; }
 
     public TenantStatus Status { get; private set; }
@@ -60,7 +78,9 @@ public sealed class Tenant
         DateTimeOffset now,
         string? representativeName = null,
         string? representativeTitle = null,
-        string? phone = null) => new()
+        string? phone = null,
+        string? representativeEmail = null,
+        Signatory? signatory = null) => new Tenant
     {
         Id = Guid.CreateVersion7(now),
         Name = name.Trim(),
@@ -69,12 +89,59 @@ public sealed class Tenant
         ContactEmail = string.IsNullOrWhiteSpace(contactEmail) ? null : User.NormalizeEmail(contactEmail),
         RepresentativeName = string.IsNullOrWhiteSpace(representativeName) ? null : representativeName.Trim(),
         RepresentativeTitle = string.IsNullOrWhiteSpace(representativeTitle) ? null : representativeTitle.Trim(),
+        RepresentativeEmail = string.IsNullOrWhiteSpace(representativeEmail) ? null : User.NormalizeEmail(representativeEmail),
         Phone = string.IsNullOrWhiteSpace(phone) ? null : phone.Trim(),
         Status = TenantStatus.Active,
         VerificationStatus = TenantVerificationStatus.Unverified,
         CreatedByUserId = createdByUserId,
         CreatedAt = now
-    };
+    }.WithSignatory(signatory);
+
+    /// <summary>Người ký do người dùng nhập; null nghĩa là trùng người đại diện.</summary>
+    public sealed record Signatory(string? Name, string? Title, string? Email, string? Authorization);
+
+    public const int MaxSignatoryAuthorizationLength = 200;
+
+    /// <summary>Kiểm người ký khi khác người đại diện: đủ họ tên, chức vụ, email hợp lệ và căn cứ ủy quyền.</summary>
+    public static Error? ValidateSignatory(Signatory? signatory)
+    {
+        if (signatory is null)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(signatory.Name) || signatory.Name.Trim().Length > 100)
+        {
+            return IdentityErrors.InvalidSignatoryName;
+        }
+
+        if (string.IsNullOrWhiteSpace(signatory.Title) || signatory.Title.Trim().Length > 100)
+        {
+            return IdentityErrors.InvalidSignatoryTitle;
+        }
+
+        if (string.IsNullOrWhiteSpace(signatory.Email) || !EmailValidator.IsValid(signatory.Email))
+        {
+            return IdentityErrors.InvalidSignatoryEmail;
+        }
+
+        if (string.IsNullOrWhiteSpace(signatory.Authorization) || signatory.Authorization.Trim().Length > MaxSignatoryAuthorizationLength)
+        {
+            return IdentityErrors.InvalidSignatoryAuthorization;
+        }
+
+        return null;
+    }
+
+    private Tenant WithSignatory(Signatory? signatory)
+    {
+        SignatorySameAsRepresentative = signatory is null;
+        SignatoryName = signatory?.Name?.Trim();
+        SignatoryTitle = signatory?.Title?.Trim();
+        SignatoryEmail = signatory is null ? null : User.NormalizeEmail(signatory.Email!);
+        SignatoryAuthorization = signatory?.Authorization?.Trim();
+        return this;
+    }
 
     /// <summary>Nộp hồ sơ xác thực; hồ sơ bị từ chối được nộp lại, hồ sơ đang chờ hoặc đã duyệt thì không.</summary>
     public Result SubmitVerification(DateTimeOffset now)
@@ -168,7 +235,9 @@ public sealed class Tenant
         string? contactEmail,
         string? phone,
         string? representativeName,
-        string? representativeTitle)
+        string? representativeTitle,
+        string? representativeEmail = null,
+        Signatory? signatory = null)
     {
         string trimmedName = name.Trim();
         if (string.IsNullOrWhiteSpace(trimmedName) || trimmedName.Length > 200)
@@ -201,10 +270,23 @@ public sealed class Tenant
             return IdentityErrors.InvalidRepresentativeTitle;
         }
 
-        // Đổi tên hoặc mã số thuế là đổi pháp nhân: hồ sơ đã nộp hoặc đã duyệt không còn đúng với thông tin mới.
+        if (!string.IsNullOrWhiteSpace(representativeEmail) && !EmailValidator.IsValid(representativeEmail))
+        {
+            return IdentityErrors.InvalidRepresentativeEmail;
+        }
+
+        if (ValidateSignatory(signatory) is { } signatoryError)
+        {
+            return signatoryError;
+        }
+
+        // Đổi tên, mã số thuế hoặc người đại diện là đổi thông tin trên giấy ĐKKD: hồ sơ đã nộp hoặc đã duyệt không còn đúng.
         string? newTaxCode = string.IsNullOrWhiteSpace(taxCode) ? null : taxCode.Trim();
+        string? newRepresentativeName = string.IsNullOrWhiteSpace(representativeName) ? null : representativeName.Trim();
         if (VerificationStatus is TenantVerificationStatus.Pending or TenantVerificationStatus.Verified &&
-            (!string.Equals(Name, trimmedName, StringComparison.Ordinal) || !string.Equals(TaxCode, newTaxCode, StringComparison.Ordinal)))
+            (!string.Equals(Name, trimmedName, StringComparison.Ordinal) ||
+             !string.Equals(TaxCode, newTaxCode, StringComparison.Ordinal) ||
+             !string.Equals(RepresentativeName, newRepresentativeName, StringComparison.Ordinal)))
         {
             VerificationStatus = TenantVerificationStatus.Unverified;
             VerifiedAt = null;
@@ -216,8 +298,10 @@ public sealed class Tenant
         Address = string.IsNullOrWhiteSpace(address) ? null : address.Trim();
         ContactEmail = string.IsNullOrWhiteSpace(contactEmail) ? null : User.NormalizeEmail(contactEmail);
         Phone = string.IsNullOrWhiteSpace(phone) ? null : phone.Trim();
-        RepresentativeName = string.IsNullOrWhiteSpace(representativeName) ? null : representativeName.Trim();
+        RepresentativeName = newRepresentativeName;
         RepresentativeTitle = string.IsNullOrWhiteSpace(representativeTitle) ? null : representativeTitle.Trim();
+        RepresentativeEmail = string.IsNullOrWhiteSpace(representativeEmail) ? null : User.NormalizeEmail(representativeEmail);
+        WithSignatory(signatory);
         return Result.Success();
     }
 }

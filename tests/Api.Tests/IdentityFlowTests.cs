@@ -93,22 +93,57 @@ public sealed class IdentityFlowTests
     }
 
     [Fact]
-    public async Task Creating_a_tenant_needs_ekyc_and_takes_the_representative_from_it()
+    public async Task Creating_a_tenant_needs_ekyc_but_the_representative_is_typed_from_the_business_license()
     {
         AuthSessionResultDto owner = await RegisterVerifyAndLoginAsync("dai_dien@company.vn", "Chủ DN");
         Guid sessionId = ParseSessionId(owner.AccessToken);
         var request = new CreateTenantRequestDto(
-            "Công ty Đại Diện", "0101234567", "Hà Nội", null, RepresentativeName: "Tên Gõ Tay", RepresentativeTitle: "Giám đốc");
+            "Công ty Đại Diện", "0101234567", "Hà Nội", null,
+            RepresentativeName: "Nguyễn Văn Giám Đốc", RepresentativeTitle: "Giám đốc", RepresentativeEmail: " GiamDoc@Company.vn ");
 
+        // Người giữ tài khoản vẫn phải eKYC, nhưng tên trên CCCD của họ không còn là người đại diện.
         _identity.Name = null;
         Result<TenantSessionResponseDto> blocked = await _tenants.CreateTenantAsync(owner.User.Id, sessionId, request, CancellationToken.None);
         Assert.Equal(IdentityErrors.IdentityNotVerifiedForTenant, blocked.Error);
 
-        _identity.Name = "Trần Thị Thật";
+        _identity.Name = "Trần Thị Quản Lý";
+        Result<TenantSessionResponseDto> badEmail = await _tenants.CreateTenantAsync(
+            owner.User.Id, sessionId, request with { RepresentativeEmail = "khong-phai-email" }, CancellationToken.None);
+        Assert.Equal(IdentityErrors.InvalidRepresentativeEmail, badEmail.Error);
+
         Result<TenantSessionResponseDto> created = await _tenants.CreateTenantAsync(owner.User.Id, sessionId, request, CancellationToken.None);
         Assert.True(created.IsSuccess);
-        Assert.Equal("Trần Thị Thật", created.Value.Tenant.RepresentativeName);
+        Assert.Equal("Nguyễn Văn Giám Đốc", created.Value.Tenant.RepresentativeName);
         Assert.Equal("Giám đốc", created.Value.Tenant.RepresentativeTitle);
+        Assert.Equal("giamdoc@company.vn", created.Value.Tenant.RepresentativeEmail);
+        Assert.True(created.Value.Tenant.SignatorySameAsRepresentative);
+        Assert.Null(created.Value.Tenant.SignatoryName);
+    }
+
+    [Fact]
+    public async Task Tenant_can_name_an_authorized_signatory_separate_from_the_representative()
+    {
+        AuthSessionResultDto owner = await RegisterVerifyAndLoginAsync("uy_quyen@company.vn", "Chủ DN");
+        Guid sessionId = ParseSessionId(owner.AccessToken);
+        var request = new CreateTenantRequestDto(
+            "Công ty Ủy Quyền", "0101234567", "Hà Nội", null,
+            RepresentativeName: "Nguyễn Văn Chủ Tịch", RepresentativeTitle: "Chủ tịch HĐTV", RepresentativeEmail: "chutich@company.vn",
+            SignatorySameAsRepresentative: false,
+            SignatoryName: "Lê Văn Giám Đốc", SignatoryTitle: "Giám đốc", SignatoryEmail: "GiamDoc@Company.vn");
+
+        Result<TenantSessionResponseDto> missing = await _tenants.CreateTenantAsync(owner.User.Id, sessionId, request, CancellationToken.None);
+        Assert.Equal(IdentityErrors.InvalidSignatoryAuthorization, missing.Error);
+
+        Result<TenantSessionResponseDto> created = await _tenants.CreateTenantAsync(
+            owner.User.Id, sessionId, request with { SignatoryAuthorization = "Giấy ủy quyền số 01/2026/UQ ngày 02/12/2026" }, CancellationToken.None);
+        Assert.True(created.IsSuccess);
+        TenantDto tenant = created.Value.Tenant;
+        Assert.False(tenant.SignatorySameAsRepresentative);
+        Assert.Equal("Lê Văn Giám Đốc", tenant.SignatoryName);
+        Assert.Equal("Giám đốc", tenant.SignatoryTitle);
+        Assert.Equal("giamdoc@company.vn", tenant.SignatoryEmail);
+        Assert.Equal("Giấy ủy quyền số 01/2026/UQ ngày 02/12/2026", tenant.SignatoryAuthorization);
+        Assert.Equal("Nguyễn Văn Chủ Tịch", tenant.RepresentativeName);
     }
 
     [Fact]
@@ -349,32 +384,33 @@ public sealed class IdentityFlowTests
         Result<TenantDto> ownerUpdate = await _tenants.UpdateCurrentTenantAsync(
             tenantId,
             owner.User.Id,
-            new UpdateTenantRequestDto("Tên Đã Đổi", "0101234567-001", "TP.HCM", "owner_new@comp.vn", "0909888999", "Tên Gõ Tay Bị Bỏ Qua", "Tổng Giám đốc"),
+            new UpdateTenantRequestDto("Tên Đã Đổi", "0101234567-001", "TP.HCM", "owner_new@comp.vn", "0909888999", "Lê Văn Giám Đốc Mới", "Tổng Giám đốc", "gd.moi@comp.vn"),
             CancellationToken.None);
 
         Assert.True(ownerUpdate.IsSuccess);
         Assert.Equal("Tên Đã Đổi", ownerUpdate.Value.Name);
         Assert.Equal("0101234567-001", ownerUpdate.Value.TaxCode);
-        Assert.Equal("Nguyễn Văn Chủ", ownerUpdate.Value.RepresentativeName);
+        Assert.Equal("Lê Văn Giám Đốc Mới", ownerUpdate.Value.RepresentativeName);
+        Assert.Equal("gd.moi@comp.vn", ownerUpdate.Value.RepresentativeEmail);
         Assert.Equal("Tổng Giám đốc", ownerUpdate.Value.RepresentativeTitle);
         Assert.Equal("0909888999", ownerUpdate.Value.Phone);
 
-        // Chủ thứ hai sửa thông tin không được đè tên người đại diện bằng tên của mình.
+        // Chủ thứ hai sửa thông tin: người đại diện lấy theo dữ liệu nhập, không bao giờ lấy tên eKYC của người đang thao tác.
         await _tenants.ChangeMemberRoleAsync(
             tenantId, owner.User.Id, employee.User.Id, nameof(TenantRole.TenantOwner), CancellationToken.None);
         _identity.Name = "Người Chủ Thứ Hai";
         Result<TenantDto> coOwnerUpdate = await _tenants.UpdateCurrentTenantAsync(
             tenantId,
             employee.User.Id,
-            new UpdateTenantRequestDto("Tên Đã Đổi", "0101234567-001", "Cần Thơ", "owner_new@comp.vn", "0909888999", null, "Tổng Giám đốc"),
+            new UpdateTenantRequestDto("Tên Đã Đổi", "0101234567-001", "Cần Thơ", "owner_new@comp.vn", "0909888999", "Lê Văn Giám Đốc Mới", "Tổng Giám đốc", "gd.moi@comp.vn"),
             CancellationToken.None);
-        Assert.Equal("Nguyễn Văn Chủ", coOwnerUpdate.Value.RepresentativeName);
+        Assert.Equal("Lê Văn Giám Đốc Mới", coOwnerUpdate.Value.RepresentativeName);
 
         // Gọi GetCurrentTenantAsync trả về TenantDto đầy đủ
         Result<TenantDto> current = await _tenants.GetCurrentTenantAsync(tenantId, owner.User.Id, CancellationToken.None);
         Assert.True(current.IsSuccess);
         Assert.Equal("Tên Đã Đổi", current.Value.Name);
-        Assert.Equal("Nguyễn Văn Chủ", current.Value.RepresentativeName);
+        Assert.Equal("Lê Văn Giám Đốc Mới", current.Value.RepresentativeName);
     }
 
     [Fact]
