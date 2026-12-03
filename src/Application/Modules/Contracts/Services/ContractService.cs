@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -25,7 +26,7 @@ internal sealed class ContractService(
     IContractRepository contracts,
     IContractTemplateRepository templates,
     IUserRepository users,
-    ITenantRepository tenantMembers,
+    ITenantRepository tenantRepository,
     IIdentityVerifiedChecker identityChecker,
     ITenantVerifiedChecker tenantChecker,
     IMediaStorage fileStorage,
@@ -78,12 +79,8 @@ internal sealed class ContractService(
             statusFilter = parsed;
         }
 
-        // Nhân viên (Member) chỉ thấy hợp đồng mình tạo; Quản lý hợp đồng & Chủ DN thấy toàn bộ DN (TC20).
-        Guid? creatorFilter = actorRole == TenantRole.Employee ? actorUserId : null;
-
         IReadOnlyList<Contract> list = await contracts.ListByTenantAsync(
             tenantId,
-            creatorFilter,
             query,
             statusFilter,
             cancel);
@@ -147,7 +144,8 @@ internal sealed class ContractService(
             signerDtos,
             await ReadSignaturesAsync(contract, cancel),
             events,
-            documentUrl);
+            documentUrl,
+            contract.ContractValue);
     }
 
     public async Task<Result<CreatedContractResponseDto>> CreateFromTemplateAsync(
@@ -172,7 +170,7 @@ internal sealed class ContractService(
         ContractTemplate? template;
         if (oneOff)
         {
-            // Mẫu tạm chỉ để tách biến và điền giá trị, không lưu: nhân viên không có quyền thêm mẫu cho doanh nghiệp.
+            // Mẫu tạm chỉ để tách biến và điền giá trị, không lưu: hợp đồng soạn một lần không cần thành mẫu của doanh nghiệp.
             Result<ContractTemplate> temporary = ContractTemplate.Create(
                 tenantId, trimmedTitle, request.Content!, userId, string.Empty, now);
             if (temporary.IsFailure)
@@ -319,11 +317,6 @@ internal sealed class ContractService(
             return accessResult.Error;
         }
 
-        if (actorRole == TenantRole.Employee)
-        {
-            return ContractErrors.ApprovalRequired;
-        }
-
         // Người ký chỉ nên nhận lời mời từ doanh nghiệp đã được xác thực pháp nhân; bản nháp thì doanh nghiệp nào cũng soạn được.
         if (!await tenantChecker.IsVerifiedAsync(tenantId, cancel))
         {
@@ -331,17 +324,17 @@ internal sealed class ContractService(
         }
 
         Contract contract = accessResult.Value;
-        DateTimeOffset now = timeProvider.GetUtcNow();
+        if (await CheckCompanySignerAsync(contract, request.ContractValue, cancel) is { } signerError)
+        {
+            return signerError;
+        }
 
-        // Gửi một hợp đồng đang chờ duyệt chính là duyệt nó: nhật ký ghi tên người duyệt.
-        string approval = contract.Status == ContractStatus.PendingApproval
-            ? $"{(await users.FindByIdAsync(actorUserId, cancel))?.FullName ?? "Thành viên"} đã duyệt. "
-            : string.Empty;
+        DateTimeOffset now = timeProvider.GetUtcNow();
 
         // Nếu hết hạn mức hoặc thuê bao hết hạn, transaction rollback để hợp đồng giữ nguyên trạng thái.
         Result txResult = await unitOfWork.ExecuteInTransactionAsync(async () =>
         {
-            Result markSent = contract.MarkSent(request.DueAt, now);
+            Result markSent = contract.MarkSent(request.DueAt, now, request.ContractValue);
             if (markSent.IsFailure)
             {
                 return markSent.Error;
@@ -358,9 +351,10 @@ internal sealed class ContractService(
                 contract,
                 actorUserId,
                 "contract.sent",
-                approval + (first is null
+                (first is null
                     ? "Đã khóa nội dung hợp đồng"
-                    : $"Đã khóa nội dung và gửi lượt #{first.SignOrder} tới {first.FullName} ({first.Email})"),
+                    : $"Đã khóa nội dung và gửi lượt #{first.SignOrder} tới {first.FullName} ({first.Email})")
+                + (request.ContractValue is { } value ? "; giá trị " + value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " đồng" : ""),
                 cancel);
             await contracts.SaveChangesAsync(cancel);
             return Result.Success();
@@ -385,101 +379,53 @@ internal sealed class ContractService(
         return Result.Success();
     }
 
-    public async Task<Result> SubmitForApprovalAsync(
-        Guid tenantId,
-        Guid actorUserId,
-        TenantRole actorRole,
-        Guid contractId,
-        CancellationToken cancel = default)
+    /// <summary>
+    /// Doanh nghiệp chỉ ký qua người có thẩm quyền: ít nhất một người có ô ký phải trùng email người đại diện
+    /// hoặc người được ủy quyền đã khai, không phải bất kỳ ai người soạn tự điền.
+    /// </summary>
+    private async Task<Error?> CheckCompanySignerAsync(Contract contract, long? contractValue, CancellationToken cancel)
     {
-        Result<Contract> accessResult = await GetAuthorizedContractAsync(tenantId, actorUserId, actorRole, contractId, cancel);
-        if (accessResult.IsFailure)
+        Tenant? tenant = await tenantRepository.FindByIdAsync(contract.TenantId, cancel);
+        string?[] allowed = [tenant?.RepresentativeEmail, tenant?.SignatoryEmail];
+        if (allowed.All(string.IsNullOrWhiteSpace))
         {
-            return accessResult.Error;
+            return ContractErrors.CompanySignerNotConfigured;
         }
 
-        Contract contract = accessResult.Value;
-        Result submitted = contract.SubmitForApproval();
-        if (submitted.IsFailure)
+        List<ContractSigner> companySigners = contract.Signers
+            .Where(s => s.Role == RecipientRole.Signer && allowed.Contains(s.Email, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        if (companySigners.Count == 0)
         {
-            return submitted.Error;
+            return ContractErrors.CompanySignerRequired;
         }
 
-        await LogContractAsync(contract, actorUserId, "contract.submitted", $"{contract.CreatorName} chờ duyệt để gửi ký.", cancel);
-        await contracts.SaveChangesAsync(cancel);
-        await NotifyApproversAsync(contract, actorUserId, cancel);
-        return Result.Success();
+        if (contractValue < 0)
+        {
+            return ContractErrors.InvalidContractValue;
+        }
+
+        if (tenant!.ApprovalThreshold is not { } threshold)
+        {
+            return null;
+        }
+
+        if (contractValue is null)
+        {
+            return ContractErrors.ContractValueRequired;
+        }
+
+        // Đạt ngưỡng: từng người duyệt của quy tắc phải đứng vai Người duyệt, trước lượt ký đầu tiên của doanh nghiệp.
+        int firstCompanyTurn = companySigners.Min(s => s.SignOrder);
+        bool approved = contractValue < threshold || tenant.Approvers.All(a => contract.Signers.Any(s =>
+            s.Role == RecipientRole.Approver &&
+            s.SignOrder < firstCompanyTurn &&
+            string.Equals(s.Email, a.Email, StringComparison.OrdinalIgnoreCase)));
+        return approved ? null : ContractErrors.RequiredApproversMissing;
     }
 
-    public async Task<Result> ReturnForRevisionAsync(
-        Guid tenantId,
-        Guid actorUserId,
-        TenantRole actorRole,
-        Guid contractId,
-        string reason,
-        CancellationToken cancel = default)
-    {
-        if (actorRole == TenantRole.Employee)
-        {
-            return IdentityErrors.TenantAccessDenied;
-        }
-
-        string trimmedReason = reason?.Trim() ?? string.Empty;
-        if (trimmedReason.Length is 0 or > 500)
-        {
-            return ContractErrors.InvalidReturnReason;
-        }
-
-        Result<Contract> accessResult = await GetAuthorizedContractAsync(tenantId, actorUserId, actorRole, contractId, cancel);
-        if (accessResult.IsFailure)
-        {
-            return accessResult.Error;
-        }
-
-        Contract contract = accessResult.Value;
-        Result returned = contract.ReturnToDraft();
-        if (returned.IsFailure)
-        {
-            return returned.Error;
-        }
-
-        string reviewer = (await users.FindByIdAsync(actorUserId, cancel))?.FullName ?? "Thành viên";
-        await LogContractAsync(contract, actorUserId, "contract.returned", $"{reviewer} trả lại. Lý do: {trimmedReason}", cancel);
-        await contracts.SaveChangesAsync(cancel);
-
-        if (await users.FindByIdAsync(contract.CreatedByUserId, cancel) is { } creator)
-        {
-            await TrySendApprovalEmailAsync(
-                contract,
-                creator,
-                "Hợp đồng bị trả lại",
-                $"{reviewer} đã trả lại hợp đồng với lý do: <strong>{WebUtility.HtmlEncode(trimmedReason)}</strong><br/>Bạn sửa được người nhận và ô ký rồi trình lại. Nếu sai nội dung, hãy hủy và soạn bản mới.",
-                cancel);
-        }
-
-        return Result.Success();
-    }
-
-    private async Task NotifyApproversAsync(Contract contract, Guid submitterId, CancellationToken cancel)
-    {
-        Guid[] approverIds = (await tenantMembers.GetMembersAsync(contract.TenantId, cancel))
-            .Where(m => m.Role != TenantRole.Employee && m.UserId != submitterId)
-            .Select(m => m.UserId)
-            .ToArray();
-
-        foreach (User approver in (await users.FindByIdsAsync(approverIds, cancel)).Values)
-        {
-            await TrySendApprovalEmailAsync(
-                contract,
-                approver,
-                "Hợp đồng chờ duyệt",
-                $"{WebUtility.HtmlEncode(contract.CreatorName)} vừa trình một hợp đồng, cần bạn duyệt trước khi gửi ký.",
-                cancel);
-        }
-    }
-
-    /// <summary>Email nội bộ (duyệt, tiến độ ký, hết hạn) có nút vào hệ thống; gửi lỗi chỉ ghi log để không chặn thao tác đã lưu.</summary>
-    private async Task TrySendApprovalEmailAsync(
+    /// <summary>Email cho người quản lý hợp đồng (tiến độ ký, hết hạn) có nút vào hệ thống; gửi lỗi chỉ ghi log để không chặn thao tác đã lưu.</summary>
+    private async Task TrySendCreatorEmailAsync(
         Contract contract,
         User recipient,
         string heading,
@@ -748,7 +694,7 @@ internal sealed class ContractService(
         }
 
         string action = done.Role == RecipientRole.Approver ? "duyệt" : "ký";
-        await TrySendApprovalEmailAsync(
+        await TrySendCreatorEmailAsync(
             contract,
             creator,
             $"Đã {action} lượt #{done.SignOrder}",
@@ -770,7 +716,7 @@ internal sealed class ContractService(
         {
             if (creators.TryGetValue(contract.CreatedByUserId, out User? creator))
             {
-                await TrySendApprovalEmailAsync(
+                await TrySendCreatorEmailAsync(
                     contract,
                     creator,
                     "Hợp đồng đã hết hạn ký",
@@ -890,11 +836,6 @@ internal sealed class ContractService(
         if (contract is null)
         {
             return ContractErrors.ContractNotFound;
-        }
-
-        if (actorRole == TenantRole.Employee && contract.CreatedByUserId != actorUserId)
-        {
-            return IdentityErrors.TenantAccessDenied;
         }
 
         return contract;

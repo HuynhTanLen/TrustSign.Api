@@ -45,6 +45,12 @@ public sealed class Tenant
 
     public string? Phone { get; private set; }
 
+    /// <summary>Ngưỡng giá trị hợp đồng (đồng) từ đó phải qua người duyệt trước người ký Bên A; null là không có quy tắc.</summary>
+    public long? ApprovalThreshold { get; private set; }
+
+    /// <summary>Người duyệt bắt buộc khi đạt ngưỡng (trưởng phòng, pháp chế...), duyệt qua email + OTP, không cần tài khoản.</summary>
+    public List<Approver> Approvers { get; private set; } = [];
+
     public TenantStatus Status { get; private set; }
 
     /// <summary>Lý do quản trị viên khóa doanh nghiệp (F14); null khi đang hoạt động.</summary>
@@ -101,6 +107,44 @@ public sealed class Tenant
     public sealed record Signatory(string? Name, string? Title, string? Email, string? Authorization);
 
     public const int MaxSignatoryAuthorizationLength = 200;
+
+    public sealed record Approver(string FullName, string Title, string Email);
+
+    public const int MaxApprovers = 3;
+
+    /// <summary>
+    /// Đặt quy tắc duyệt theo giá trị. Ngưỡng null tắt quy tắc. Người duyệt không được là người ký của doanh nghiệp
+    /// (duyệt chéo: người kiểm tra khác người quyết định); kiểm "khác tài khoản soạn" nằm ở tầng dịch vụ vì cần email người dùng.
+    /// </summary>
+    public Result SetApprovalRule(long? threshold, IReadOnlyList<Approver> approvers)
+    {
+        if (threshold is null)
+        {
+            ApprovalThreshold = null;
+            Approvers = [];
+            return Result.Success();
+        }
+
+        List<Approver> cleaned = approvers
+            .Select(a => new Approver(a.FullName?.Trim() ?? "", a.Title?.Trim() ?? "", a.Email?.Trim() ?? ""))
+            .ToList();
+        if (threshold < 0 || cleaned.Count is 0 or > MaxApprovers ||
+            cleaned.Any(a => a.FullName.Length is 0 or > 100 || a.Title.Length > 100 || !EmailValidator.IsValid(a.Email)) ||
+            cleaned.Select(a => User.NormalizeEmail(a.Email)).Distinct().Count() != cleaned.Count)
+        {
+            return IdentityErrors.InvalidApprovalRule;
+        }
+
+        cleaned = cleaned.Select(a => a with { Email = User.NormalizeEmail(a.Email) }).ToList();
+        if (cleaned.Any(a => a.Email == RepresentativeEmail || a.Email == SignatoryEmail))
+        {
+            return IdentityErrors.ApproverIsCompanySigner;
+        }
+
+        ApprovalThreshold = threshold;
+        Approvers = cleaned;
+        return Result.Success();
+    }
 
     /// <summary>Kiểm người ký khi khác người đại diện: đủ họ tên, chức vụ, email hợp lệ và căn cứ ủy quyền.</summary>
     public static Error? ValidateSignatory(Signatory? signatory)

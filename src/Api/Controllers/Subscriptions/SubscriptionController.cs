@@ -82,7 +82,7 @@ public sealed class SubscriptionController(
     }
 
     [Authorize]
-    [Authorize(Policy = AuthorizationPolicies.ContractManagerOrOwner)]
+    [Authorize(Policy = AuthorizationPolicies.TenantMember)]
     [HttpGet("invoices/{code}/pdf")]
     public async Task<IActionResult> DownloadInvoicePdf(string code, CancellationToken cancel)
     {

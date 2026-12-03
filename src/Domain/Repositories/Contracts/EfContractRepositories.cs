@@ -31,7 +31,6 @@ internal sealed class EfContractRepository(TrustSignDbContext db) : IContractRep
 {
     public async Task<IReadOnlyList<Contract>> ListByTenantAsync(
         Guid tenantId,
-        Guid? createdByUserId,
         string? query,
         ContractStatus? status,
         CancellationToken cancel)
@@ -39,11 +38,6 @@ internal sealed class EfContractRepository(TrustSignDbContext db) : IContractRep
         IQueryable<Contract> q = db.Contracts
             .Include(c => c.Signers)
             .Where(c => c.TenantId == tenantId);
-
-        if (createdByUserId.HasValue)
-        {
-            q = q.Where(c => c.CreatedByUserId == createdByUserId.Value);
-        }
 
         if (status.HasValue)
         {

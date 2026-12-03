@@ -1,4 +1,4 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,11 +73,9 @@ public sealed class IdentityFlowTests
             _store,
             _store,
             _issuer,
-            _emails,
             new NoOpSubscriptionProvisioner(),
             new InMemoryAuditLogger(),
             _identity,
-            smtpOptions,
             _signer,
             _clock);
     }
@@ -206,77 +204,40 @@ public sealed class IdentityFlowTests
     }
 
     [Fact]
-    public async Task Tenant_invite_accept_and_role_authorization_policy_TC20()
+    public async Task Tenant_policies_accept_only_the_business_account_TC20()
     {
         AuthSessionResultDto ownerSession = await RegisterVerifyAndLoginAsync("owner@company.vn", "Chủ Doanh Nghiệp");
-        Guid ownerSessionId = ParseSessionId(ownerSession.AccessToken);
-
-        // Chủ DN tạo doanh nghiệp -> nhận token mới có claim tenant_id, tenant_role=TenantOwner.
         Result<TenantSessionResponseDto> createdTenant = await _tenants.CreateTenantAsync(
             ownerSession.User.Id,
-            ownerSessionId,
+            ParseSessionId(ownerSession.AccessToken),
             new CreateTenantRequestDto("Công ty Chữ Tín", "0101234567", "Hà Nội", "contact@company.vn"),
             CancellationToken.None);
-
         Assert.True(createdTenant.IsSuccess);
-        Guid tenantId = createdTenant.Value.Tenant.Id;
 
-        // Chủ DN gửi lời mời cho nhân viên.
-        Result<TenantInvitationDto> invite = await _tenants.InviteMemberAsync(
-            tenantId,
-            ownerSession.User.Id,
-            new CreateInvitationRequestDto("staff@company.vn", nameof(TenantRole.Employee)),
-            CancellationToken.None);
-        Assert.True(invite.IsSuccess);
-        string inviteToken = ExtractInvitationToken(_emails.LastSent!.HtmlBody);
-
-        // Nhân viên đăng ký, xác minh, đăng nhập và chấp nhận lời mời.
-        AuthSessionResultDto staffLogin = await RegisterVerifyAndLoginAsync("staff@company.vn", "Nhân Viên A");
-        Result<TenantSessionResponseDto> accepted = await _tenants.AcceptInvitationAsync(
-            staffLogin.User.Id,
-            ParseSessionId(staffLogin.AccessToken),
-            inviteToken,
-            CancellationToken.None);
-
-        Assert.True(accepted.IsSuccess);
-        Assert.Equal("Employee", accepted.Value.Tenant.Role);
-
-        // Kiểm tra Authorization Policy (IDN-05, TC20): Chủ DN pass TenantOwnerOnly (200), Nhân viên bị chặn (403).
-        ServiceProvider sp = new ServiceCollection()
+        IAuthorizationService authorization = new ServiceCollection()
             .AddLogging()
             .AddTrustSignAuthorization()
-            .BuildServiceProvider();
-        IAuthorizationService authorization = sp.GetRequiredService<IAuthorizationService>();
+            .BuildServiceProvider()
+            .GetRequiredService<IAuthorizationService>();
 
-        ClaimsPrincipal ownerPrincipal = ToPrincipal(createdTenant.Value.AccessToken);
-        ClaimsPrincipal staffPrincipal = ToPrincipal(accepted.Value.AccessToken);
+        // Mỗi doanh nghiệp chỉ có một tài khoản: người tạo, vai trò TenantOwner (IDN-05, TC20).
+        ClaimsPrincipal owner = ToPrincipal(createdTenant.Value.AccessToken);
+        Assert.True((await authorization.AuthorizeAsync(owner, resource: null, AuthorizationPolicies.TenantMember)).Succeeded);
+        Assert.True((await authorization.AuthorizeAsync(owner, resource: null, AuthorizationPolicies.TenantOwnerOnly)).Succeeded);
 
-        AuthorizationResult ownerAuth = await authorization.AuthorizeAsync(
-            ownerPrincipal,
-            resource: null,
-            AuthorizationPolicies.TenantOwnerOnly);
-        AuthorizationResult staffAuth = await authorization.AuthorizeAsync(
-            staffPrincipal,
-            resource: null,
-            AuthorizationPolicies.TenantOwnerOnly);
-        AuthorizationResult staffMemberAuth = await authorization.AuthorizeAsync(
-            staffPrincipal,
-            resource: null,
-            AuthorizationPolicies.TenantMember);
-
-        Assert.True(ownerAuth.Succeeded);
-        Assert.False(staffAuth.Succeeded);
-        Assert.True(staffMemberAuth.Succeeded);
-
-        // Chặn xóa hoặc hạ quyền Chủ DN cuối cùng.
-        Result<TenantMemberDto> demoteLastOwner = await _tenants.ChangeMemberRoleAsync(
-            tenantId,
-            ownerSession.User.Id,
-            ownerSession.User.Id,
-            nameof(TenantRole.Employee),
-            CancellationToken.None);
-        Assert.True(demoteLastOwner.IsFailure);
-        Assert.Equal(IdentityErrors.CannotRemoveLastOwner, demoteLastOwner.Error);
+        // Token cấp trước khi bỏ thành viên còn mang vai trò cũ: không vào được doanh nghiệp nữa.
+        foreach (string oldRole in new[] { "Employee", "ContractManager" })
+        {
+            var stale = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(JwtClaims.Subject, Guid.NewGuid().ToString()),
+                    new Claim(JwtClaims.TenantId, createdTenant.Value.Tenant.Id.ToString()),
+                    new Claim(JwtClaims.TenantStatus, nameof(TenantStatus.Active)),
+                    new Claim(JwtClaims.TenantRole, oldRole),
+                ],
+                "Bearer"));
+            Assert.False((await authorization.AuthorizeAsync(stale, resource: null, AuthorizationPolicies.TenantMember)).Succeeded);
+        }
     }
 
     [Fact]
@@ -344,7 +305,7 @@ public sealed class IdentityFlowTests
     }
 
     [Fact]
-    public async Task Non_owner_calling_update_current_tenant_is_forbidden_403()
+    public async Task Only_the_business_account_can_update_its_tenant_403()
     {
         AuthSessionResultDto owner = await RegisterVerifyAndLoginAsync("owner_patch@company.vn", "Chủ DN");
         Result<TenantSessionResponseDto> tenantRes = await _tenants.CreateTenantAsync(
@@ -354,33 +315,20 @@ public sealed class IdentityFlowTests
             CancellationToken.None);
         Guid tenantId = tenantRes.Value.Tenant.Id;
 
-        // Mời nhân viên và nhân viên chấp nhận
-        await _tenants.InviteMemberAsync(
+        // Tài khoản của doanh nghiệp khác gọi sửa doanh nghiệp A -> 403 Forbidden (TenantAccessDenied).
+        AuthSessionResultDto stranger = await RegisterVerifyAndLoginAsync("stranger@company.vn", "Người Ngoài");
+        Result<TenantDto> strangerUpdate = await _tenants.UpdateCurrentTenantAsync(
             tenantId,
-            owner.User.Id,
-            new CreateInvitationRequestDto("employee@company.vn", nameof(TenantRole.Employee)),
-            CancellationToken.None);
-        string inviteToken = ExtractInvitationToken(_emails.LastSent!.HtmlBody);
-
-        AuthSessionResultDto employee = await RegisterVerifyAndLoginAsync("employee@company.vn", "Nhân viên B");
-        await _tenants.AcceptInvitationAsync(
-            employee.User.Id,
-            ParseSessionId(employee.AccessToken),
-            inviteToken,
-            CancellationToken.None);
-
-        // Nhân viên gọi UpdateCurrentTenantAsync -> 403 Forbidden (TenantAccessDenied)
-        Result<TenantDto> nonOwnerUpdate = await _tenants.UpdateCurrentTenantAsync(
-            tenantId,
-            employee.User.Id,
+            stranger.User.Id,
             new UpdateTenantRequestDto("Tên Mới", "0101234567", "Đà Nẵng", "new@comp.vn", "0901234567", "Nguyễn Đại Diện", "Giám đốc"),
             CancellationToken.None);
 
-        Assert.True(nonOwnerUpdate.IsFailure);
-        Assert.Equal(ErrorType.Forbidden, nonOwnerUpdate.Error.Type);
-        Assert.Equal(IdentityErrors.TenantAccessDenied, nonOwnerUpdate.Error);
+        Assert.True(strangerUpdate.IsFailure);
+        Assert.Equal(ErrorType.Forbidden, strangerUpdate.Error.Type);
+        Assert.Equal(IdentityErrors.TenantAccessDenied, strangerUpdate.Error);
 
-        // Owner gọi UpdateCurrentTenantAsync -> 200 OK
+        // Người đại diện lấy theo dữ liệu nhập, không bao giờ lấy tên eKYC của người đang thao tác.
+        _identity.Name = "Tên Trên CCCD Của Người Thao Tác";
         Result<TenantDto> ownerUpdate = await _tenants.UpdateCurrentTenantAsync(
             tenantId,
             owner.User.Id,
@@ -395,22 +343,46 @@ public sealed class IdentityFlowTests
         Assert.Equal("Tổng Giám đốc", ownerUpdate.Value.RepresentativeTitle);
         Assert.Equal("0909888999", ownerUpdate.Value.Phone);
 
-        // Chủ thứ hai sửa thông tin: người đại diện lấy theo dữ liệu nhập, không bao giờ lấy tên eKYC của người đang thao tác.
-        await _tenants.ChangeMemberRoleAsync(
-            tenantId, owner.User.Id, employee.User.Id, nameof(TenantRole.TenantOwner), CancellationToken.None);
-        _identity.Name = "Người Chủ Thứ Hai";
-        Result<TenantDto> coOwnerUpdate = await _tenants.UpdateCurrentTenantAsync(
-            tenantId,
-            employee.User.Id,
-            new UpdateTenantRequestDto("Tên Đã Đổi", "0101234567-001", "Cần Thơ", "owner_new@comp.vn", "0909888999", "Lê Văn Giám Đốc Mới", "Tổng Giám đốc", "gd.moi@comp.vn"),
-            CancellationToken.None);
-        Assert.Equal("Lê Văn Giám Đốc Mới", coOwnerUpdate.Value.RepresentativeName);
-
-        // Gọi GetCurrentTenantAsync trả về TenantDto đầy đủ
         Result<TenantDto> current = await _tenants.GetCurrentTenantAsync(tenantId, owner.User.Id, CancellationToken.None);
         Assert.True(current.IsSuccess);
         Assert.Equal("Tên Đã Đổi", current.Value.Name);
         Assert.Equal("Lê Văn Giám Đốc Mới", current.Value.RepresentativeName);
+    }
+
+    [Fact]
+    public async Task Business_account_sets_an_approval_rule_whose_approvers_are_neither_itself_nor_the_signer()
+    {
+        AuthSessionResultDto owner = await RegisterVerifyAndLoginAsync("owner_rule@company.vn", "Chủ DN");
+        Guid tenantId = (await _tenants.CreateTenantAsync(
+            owner.User.Id,
+            ParseSessionId(owner.AccessToken),
+            new CreateTenantRequestDto("Công ty Ngưỡng", "0101234567", "Hà Nội", RepresentativeName: "Giám Đốc", RepresentativeEmail: "gd@company.vn"),
+            CancellationToken.None)).Value.Tenant.Id;
+
+        ApproverDto sales = new("Trưởng Phòng KD", "Trưởng phòng kinh doanh", "kd@company.vn");
+        ApproverDto legal = new("Pháp Chế", "Trưởng phòng pháp chế", "pc@company.vn");
+        Task<Result<TenantDto>> SetAsync(long? threshold, params ApproverDto[] approvers) =>
+            _tenants.SetApprovalRuleAsync(tenantId, owner.User.Id, new ApprovalRuleRequestDto(threshold, approvers), CancellationToken.None);
+
+        // Duyệt chéo: người soạn và người ký không tự duyệt cho mình.
+        Assert.Equal(IdentityErrors.ApproverIsAccountHolder, (await SetAsync(100_000_000, sales with { Email = "Owner_Rule@company.vn" })).Error);
+        Assert.Equal(IdentityErrors.ApproverIsCompanySigner, (await SetAsync(100_000_000, sales with { Email = "gd@company.vn" })).Error);
+        Assert.Equal(IdentityErrors.InvalidApprovalRule, (await SetAsync(100_000_000)).Error);
+        Assert.Equal(IdentityErrors.InvalidApprovalRule, (await SetAsync(-5, sales)).Error);
+        Assert.Equal(IdentityErrors.InvalidApprovalRule, (await SetAsync(1, sales, sales)).Error);
+        Assert.Equal(IdentityErrors.InvalidApprovalRule,
+            (await SetAsync(1, sales, legal, sales with { Email = "x@company.vn" }, sales with { Email = "y@company.vn" })).Error);
+        Assert.Equal(IdentityErrors.InvalidApprovalRule, (await SetAsync(1, sales with { Email = "khong-hop-le" })).Error);
+
+        Result<TenantDto> saved = await SetAsync(100_000_000, sales, legal);
+        Assert.True(saved.IsSuccess);
+        Assert.Equal(100_000_000, saved.Value.ApprovalThreshold);
+        Assert.Equal(["kd@company.vn", "pc@company.vn"], saved.Value.Approvers!.Select(a => a.Email));
+
+        // Bỏ ngưỡng là tắt quy tắc, danh sách người duyệt cũng xóa theo.
+        Result<TenantDto> cleared = await SetAsync(null, sales);
+        Assert.Null(cleared.Value.ApprovalThreshold);
+        Assert.Empty(cleared.Value.Approvers!);
     }
 
     [Fact]
@@ -627,13 +599,6 @@ public sealed class IdentityFlowTests
         return Uri.UnescapeDataString(match.Groups[1].Value);
     }
 
-    private static string ExtractInvitationToken(string html)
-    {
-        Match match = Regex.Match(html, @"/invitations/([^""&<]+)");
-        Assert.True(match.Success, "Không tìm thấy link lời mời trong nội dung email.");
-        return Uri.UnescapeDataString(match.Groups[1].Value);
-    }
-
     private static Guid ParseSessionId(string accessToken)
     {
         JsonWebToken jwt = new JsonWebTokenHandler().ReadJsonWebToken(accessToken);
@@ -818,7 +783,6 @@ public sealed class IdentityFlowTests
         private readonly List<RefreshToken> _refreshTokens = [];
         private readonly List<Tenant> _tenants = [];
         private readonly List<Membership> _memberships = [];
-        private readonly List<TenantInvitation> _invitations = [];
         private readonly List<ExternalLogin> _externalLogins = [];
 
         Task<ExternalLogin?> IExternalLoginRepository.FindAsync(string provider, string providerUserId, CancellationToken cancel) =>
@@ -958,33 +922,6 @@ public sealed class IdentityFlowTests
         {
             _tenants.Add(tenant);
             _memberships.Add(ownerMembership);
-            return Task.CompletedTask;
-        }
-
-        public Task AddMembershipAsync(Membership membership, CancellationToken cancel)
-        {
-            _memberships.Add(membership);
-            return Task.CompletedTask;
-        }
-
-        public void RemoveMembership(Membership membership) => _memberships.Remove(membership);
-
-        public Task<TenantInvitation?> FindInvitationByIdAsync(Guid invitationId, CancellationToken cancel) =>
-            Task.FromResult(_invitations.FirstOrDefault(i => i.Id == invitationId));
-
-        public Task<TenantInvitation?> FindInvitationByTokenHashAsync(string tokenHash, CancellationToken cancel) =>
-            Task.FromResult(_invitations.FirstOrDefault(i => i.TokenHash == tokenHash));
-
-        public Task<IReadOnlyList<TenantInvitation>> GetPendingInvitationsAsync(
-            Guid tenantId,
-            DateTimeOffset now,
-            CancellationToken cancel) =>
-            Task.FromResult<IReadOnlyList<TenantInvitation>>(
-                _invitations.Where(i => i.TenantId == tenantId && i.IsPendingValid(now)).ToList());
-
-        public Task AddInvitationAsync(TenantInvitation invitation, CancellationToken cancel)
-        {
-            _invitations.Add(invitation);
             return Task.CompletedTask;
         }
 

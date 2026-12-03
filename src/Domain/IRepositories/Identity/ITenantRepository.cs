@@ -19,17 +19,5 @@ public interface ITenantRepository
 
     Task AddTenantWithOwnerAsync(Tenant tenant, Membership ownerMembership, CancellationToken cancel);
 
-    Task AddMembershipAsync(Membership membership, CancellationToken cancel);
-
-    void RemoveMembership(Membership membership);
-
-    Task<TenantInvitation?> FindInvitationByIdAsync(Guid invitationId, CancellationToken cancel);
-
-    Task<TenantInvitation?> FindInvitationByTokenHashAsync(string tokenHash, CancellationToken cancel);
-
-    Task<IReadOnlyList<TenantInvitation>> GetPendingInvitationsAsync(Guid tenantId, DateTimeOffset now, CancellationToken cancel);
-
-    Task AddInvitationAsync(TenantInvitation invitation, CancellationToken cancel);
-
     Task SaveChangesAsync(CancellationToken cancel);
 }

@@ -24,6 +24,7 @@ internal sealed class TenantConfiguration : IEntityTypeConfiguration<Tenant>
         builder.Property(tenant => tenant.SignatoryEmail).HasMaxLength(254);
         builder.Property(tenant => tenant.SignatoryAuthorization).HasMaxLength(Tenant.MaxSignatoryAuthorizationLength);
         builder.Property(tenant => tenant.Phone).HasMaxLength(32);
+        builder.ComplexCollection(tenant => tenant.Approvers, approvers => approvers.ToJson());
         builder.Property(tenant => tenant.LockReason).HasMaxLength(500);
         builder.Property(tenant => tenant.Status).HasConversion<string>().HasMaxLength(16);
         builder.Property(tenant => tenant.VerificationStatus).HasConversion<string>().HasMaxLength(16);

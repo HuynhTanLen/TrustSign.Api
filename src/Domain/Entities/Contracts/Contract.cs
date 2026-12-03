@@ -77,6 +77,9 @@ public sealed class Contract
 
     public DateTimeOffset? DueAt { get; private set; }
 
+    /// <summary>Giá trị hợp đồng (đồng) người gửi khai lúc gửi ký; căn cứ áp quy tắc duyệt theo ngưỡng.</summary>
+    public long? ContractValue { get; private set; }
+
     public DateTimeOffset? CompletedAt { get; private set; }
 
     public DateTimeOffset? CancelledAt { get; private set; }
@@ -213,35 +216,6 @@ public sealed class Contract
         return Result.Success();
     }
 
-    /// <summary>Nhân viên trình hợp đồng Nháp cho chủ hoặc quản lý duyệt; người nhận và ô ký bị khóa từ lúc này.</summary>
-    public Result SubmitForApproval()
-    {
-        if (Status != ContractStatus.Draft)
-        {
-            return ContractErrors.ContractNotEditable;
-        }
-
-        if (CheckRecipients() is { } invalid)
-        {
-            return invalid;
-        }
-
-        Status = ContractStatus.PendingApproval;
-        return Result.Success();
-    }
-
-    /// <summary>Người duyệt trả hợp đồng về Nháp.</summary>
-    public Result ReturnToDraft()
-    {
-        if (Status != ContractStatus.PendingApproval)
-        {
-            return ContractErrors.NotPendingApproval;
-        }
-
-        Status = ContractStatus.Draft;
-        return Result.Success();
-    }
-
     private Error? CheckRecipients()
     {
         if (_signers.Count is 0 or > MaxSigners)
@@ -253,12 +227,12 @@ public sealed class Contract
     }
 
     /// <summary>
-    /// Chuyển hợp đồng từ Nháp hoặc Chờ duyệt sang Chờ ký, khóa nội dung và kích hoạt lượt của người đầu tiên
+    /// Chuyển hợp đồng từ Nháp sang Chờ ký, khóa nội dung và kích hoạt lượt của người đầu tiên
     /// (người đầu tiên có vai trò Signer hoặc Approver, bỏ qua Cc).
     /// </summary>
-    public Result MarkSent(DateTimeOffset dueAt, DateTimeOffset now)
+    public Result MarkSent(DateTimeOffset dueAt, DateTimeOffset now, long? contractValue = null)
     {
-        if (Status is not (ContractStatus.Draft or ContractStatus.PendingApproval))
+        if (Status != ContractStatus.Draft)
         {
             return ContractErrors.ContractNotEditable;
         }
@@ -276,6 +250,7 @@ public sealed class Contract
         Status = ContractStatus.Pending;
         SentAt = now;
         DueAt = dueAt;
+        ContractValue = contractValue;
 
         // Bỏ qua người nhận vai trò Cc khi kích hoạt lượt
         ContractSigner? first = _signers
@@ -472,8 +447,8 @@ public sealed class Contract
     /// </summary>
     public Result Cancel(DateTimeOffset now)
     {
-        // Bản nháp và bản chờ duyệt chưa gửi ai, chưa trừ hạn mức nên huỷ thẳng được.
-        if (Status is not (ContractStatus.Draft or ContractStatus.PendingApproval or ContractStatus.Pending or ContractStatus.Signing))
+        // Bản nháp chưa gửi ai, chưa trừ hạn mức nên huỷ thẳng được.
+        if (Status is not (ContractStatus.Draft or ContractStatus.Pending or ContractStatus.Signing))
         {
             return ContractErrors.ContractCannotCancel;
         }

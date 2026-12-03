@@ -7,11 +7,9 @@ public interface IContractRepository
 {
     /// <summary>
     /// Liệt kê hợp đồng của doanh nghiệp <paramref name="tenantId"/> (kèm danh sách người ký).
-    /// Nếu <paramref name="createdByUserId"/> có giá trị (vai trò Nhân viên), chỉ trả hợp đồng do người đó tạo (TC20).
     /// </summary>
     Task<IReadOnlyList<Contract>> ListByTenantAsync(
         Guid tenantId,
-        Guid? createdByUserId,
         string? query,
         ContractStatus? status,
         CancellationToken cancel);

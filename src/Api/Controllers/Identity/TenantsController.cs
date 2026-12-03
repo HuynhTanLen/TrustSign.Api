@@ -76,6 +76,21 @@ public sealed class TenantsController(ITenantService tenants, ITenantVerificatio
     }
 
     [Authorize(Policy = AuthorizationPolicies.TenantOwnerOnly)]
+    [HttpPut("current/approval-rule")]
+    public async Task<IActionResult> SetApprovalRule(
+        [FromBody] ApprovalRuleRequestDto request,
+        CancellationToken cancel)
+    {
+        if (User.GetTenantId() is not { } tenantId || User.GetUserId() is not { } userId)
+        {
+            return this.ToProblem(IdentityErrors.TenantAccessDenied);
+        }
+
+        Result<TenantDto> result = await tenants.SetApprovalRuleAsync(tenantId, userId, request, cancel);
+        return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.TenantOwnerOnly)]
     [HttpPatch("current")]
     public async Task<IActionResult> UpdateCurrent(
         [FromBody] UpdateTenantRequestDto request,
@@ -103,92 +118,4 @@ public sealed class TenantsController(ITenantService tenants, ITenantVerificatio
         return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error);
     }
 
-    [Authorize(Policy = AuthorizationPolicies.TenantMember)]
-    [HttpGet("current/members")]
-    public async Task<IActionResult> GetMembers(CancellationToken cancel)
-    {
-        if (User.GetTenantId() is not { } tenantId)
-        {
-            return this.ToProblem(IdentityErrors.TenantAccessDenied);
-        }
-
-        Result<IReadOnlyList<TenantMemberDto>> result = await tenants.GetMembersAsync(tenantId, cancel);
-        return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error);
-    }
-
-    [Authorize(Policy = AuthorizationPolicies.TenantOwnerOnly)]
-    [HttpPatch("current/members/{memberUserId:guid}")]
-    public async Task<IActionResult> ChangeMemberRole(
-        Guid memberUserId,
-        [FromBody] ChangeMemberRoleRequestDto request,
-        CancellationToken cancel)
-    {
-        if (User.GetUserId() is not { } actorId || User.GetTenantId() is not { } tenantId)
-        {
-            return this.ToProblem(IdentityErrors.TenantAccessDenied);
-        }
-
-        Result<TenantMemberDto> result = await tenants.ChangeMemberRoleAsync(
-            tenantId,
-            actorId,
-            memberUserId,
-            request.Role,
-            cancel);
-
-        return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error);
-    }
-
-    [Authorize(Policy = AuthorizationPolicies.TenantOwnerOnly)]
-    [HttpDelete("current/members/{memberUserId:guid}")]
-    public async Task<IActionResult> RemoveMember(Guid memberUserId, CancellationToken cancel)
-    {
-        if (User.GetUserId() is not { } actorId || User.GetTenantId() is not { } tenantId)
-        {
-            return this.ToProblem(IdentityErrors.TenantAccessDenied);
-        }
-
-        Result result = await tenants.RemoveMemberAsync(tenantId, actorId, memberUserId, cancel);
-        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
-    }
-
-    [Authorize(Policy = AuthorizationPolicies.TenantOwnerOnly)]
-    [HttpPost("current/invitations")]
-    public async Task<IActionResult> InviteMember(
-        [FromBody] CreateInvitationRequestDto request,
-        CancellationToken cancel)
-    {
-        if (User.GetUserId() is not { } inviterId || User.GetTenantId() is not { } tenantId)
-        {
-            return this.ToProblem(IdentityErrors.TenantAccessDenied);
-        }
-
-        Result<TenantInvitationDto> result = await tenants.InviteMemberAsync(tenantId, inviterId, request, cancel);
-        return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : this.ToProblem(result.Error);
-    }
-
-    [Authorize(Policy = AuthorizationPolicies.TenantOwnerOnly)]
-    [HttpGet("current/invitations")]
-    public async Task<IActionResult> GetPendingInvitations(CancellationToken cancel)
-    {
-        if (User.GetTenantId() is not { } tenantId)
-        {
-            return this.ToProblem(IdentityErrors.TenantAccessDenied);
-        }
-
-        Result<IReadOnlyList<TenantInvitationDto>> result = await tenants.GetPendingInvitationsAsync(tenantId, cancel);
-        return result.IsSuccess ? Ok(result.Value) : this.ToProblem(result.Error);
-    }
-
-    [Authorize(Policy = AuthorizationPolicies.TenantOwnerOnly)]
-    [HttpDelete("current/invitations/{invitationId:guid}")]
-    public async Task<IActionResult> RevokeInvitation(Guid invitationId, CancellationToken cancel)
-    {
-        if (User.GetTenantId() is not { } tenantId)
-        {
-            return this.ToProblem(IdentityErrors.TenantAccessDenied);
-        }
-
-        Result result = await tenants.RevokeInvitationAsync(tenantId, invitationId, cancel);
-        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
-    }
 }

@@ -56,23 +56,6 @@ public interface IContractService
         SendContractRequestDto request,
         CancellationToken cancel = default);
 
-    /// <summary>Trình hợp đồng Nháp cho chủ doanh nghiệp hoặc quản lý hợp đồng duyệt, báo họ qua email.</summary>
-    Task<Result> SubmitForApprovalAsync(
-        Guid tenantId,
-        Guid actorUserId,
-        TenantRole actorRole,
-        Guid contractId,
-        CancellationToken cancel = default);
-
-    /// <summary>Trả hợp đồng đang chờ duyệt về Nháp kèm lý do, báo người soạn qua email.</summary>
-    Task<Result> ReturnForRevisionAsync(
-        Guid tenantId,
-        Guid actorUserId,
-        TenantRole actorRole,
-        Guid contractId,
-        string reason,
-        CancellationToken cancel = default);
-
     Task<Result> CancelAsync(
         Guid tenantId,
         Guid actorUserId,
