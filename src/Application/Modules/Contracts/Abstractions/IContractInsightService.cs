@@ -15,6 +15,6 @@ public interface IContractInsightService
     /// <summary>Xác minh bản đã ký hiện hành theo mã, chỉ trong doanh nghiệp của người hỏi (mã ngắn nên không công khai).</summary>
     Task<Result<VerifyResultDto>> VerifyByCodeAsync(Guid tenantId, string code, CancellationToken cancel);
 
-    /// <summary>Số liệu bảng điều khiển; Nhân viên chỉ tính hợp đồng mình tạo (TC20).</summary>
+    /// <summary>Số liệu bảng điều khiển của doanh nghiệp.</summary>
     Task<TenantStatsDto> GetTenantStatsAsync(Guid tenantId, Guid actorUserId, TenantRole actorRole, CancellationToken cancel);
 }

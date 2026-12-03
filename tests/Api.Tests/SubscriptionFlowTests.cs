@@ -345,21 +345,6 @@ public sealed class SubscriptionFlowTests
         public Task<IReadOnlyList<Membership>> GetMembersAsync(Guid tenantId, CancellationToken cancel) =>
             Task.FromResult<IReadOnlyList<Membership>>([]);
 
-        public Task AddMembershipAsync(Membership membership, CancellationToken cancel) => Task.CompletedTask;
-
-        public void RemoveMembership(Membership membership) { }
-
-        public Task<TenantInvitation?> FindInvitationByIdAsync(Guid invitationId, CancellationToken cancel) =>
-            Task.FromResult<TenantInvitation?>(null);
-
-        public Task<TenantInvitation?> FindInvitationByTokenHashAsync(string tokenHash, CancellationToken cancel) =>
-            Task.FromResult<TenantInvitation?>(null);
-
-        public Task<IReadOnlyList<TenantInvitation>> GetPendingInvitationsAsync(Guid tenantId, DateTimeOffset now, CancellationToken cancel) =>
-            Task.FromResult<IReadOnlyList<TenantInvitation>>([]);
-
-        public Task AddInvitationAsync(TenantInvitation invitation, CancellationToken cancel) => Task.CompletedTask;
-
         // IUnitOfWork
         public async Task<TResult> ExecuteInTransactionAsync<TResult>(Func<Task<TResult>> action, CancellationToken cancel)
             where TResult : Result => await action();

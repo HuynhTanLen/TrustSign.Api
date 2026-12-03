@@ -134,7 +134,7 @@ internal sealed class SigningSessionService(
         return new OtpVerificationDto(false, attemptsLeft);
     }
 
-    public async Task<Result> SignAsync(string token, string? signaturePng, CancellationToken cancel)
+    public async Task<Result> SignAsync(string token, string? signaturePng, bool agreed, CancellationToken cancel)
     {
         if (!mediaSigner.TryValidateSigningToken(token, timeProvider.GetUtcNow(), out Guid contractId, out Guid signerId))
         {
@@ -147,7 +147,7 @@ internal sealed class SigningSessionService(
         }
 
         // Giữ cờ đã xác thực OTP (tự hết sau 30 phút, xem VerifiedLifetime) để lần bấm ký thứ hai nhận về thành công thay vì bị đòi OTP.
-        return await contractService.ProcessSignOrApproveAsync(contractId, signerId, signaturePng, cancel);
+        return await contractService.ProcessSignOrApproveAsync(contractId, signerId, signaturePng, agreed, cancel);
     }
 
     public async Task<Result> CoordinateAsync(string token, IReadOnlyList<SetSignerItemDto>? recipients, CancellationToken cancel)

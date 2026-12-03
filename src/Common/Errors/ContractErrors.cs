@@ -42,6 +42,21 @@ public static class ContractErrors
     public static readonly Error AtLeastOneSignerRequired =
         Error.Validation("Contract.NoSigner", "Hợp đồng phải có ít nhất một người ký hoặc người điều phối.");
 
+    public static readonly Error CompanySignerNotConfigured =
+        Error.Validation("Contract.CompanySignerNotConfigured", "Doanh nghiệp chưa khai email người đại diện hoặc người được ủy quyền ký. Vào Cài đặt doanh nghiệp để khai trước khi gửi ký.");
+
+    public static readonly Error CompanySignerRequired =
+        Error.Validation("Contract.CompanySignerRequired", "Người ký Bên A phải là người đại diện hoặc người được ủy quyền đã khai trong Cài đặt doanh nghiệp (khớp email).");
+
+    public static readonly Error InvalidContractValue =
+        Error.Validation("Contract.InvalidContractValue", "Giá trị hợp đồng phải là số tiền không âm (đồng).");
+
+    public static readonly Error ContractValueRequired =
+        Error.Validation("Contract.ContractValueRequired", "Doanh nghiệp có quy tắc duyệt theo giá trị: nhập giá trị hợp đồng trước khi gửi ký.");
+
+    public static readonly Error RequiredApproversMissing =
+        Error.Validation("Contract.RequiredApproversMissing", "Hợp đồng đạt ngưỡng duyệt: thêm đủ người duyệt theo quy tắc của doanh nghiệp, vai trò Người duyệt, đứng trước người ký Bên A.");
+
     public static readonly Error InvalidSignatureBox =
         Error.Validation("Contract.InvalidSignatureBox", "Tọa độ hoặc kích thước ô chữ ký trên trang PDF không hợp lệ.");
 
@@ -58,16 +73,7 @@ public static class ContractErrors
         Error.Conflict("Contract.Expired", "Hợp đồng đã quá hạn ký.");
 
     public static readonly Error ContractCannotCancel =
-        Error.Validation("Contract.CannotCancel", "Chỉ có thể hủy hợp đồng khi đang ở trạng thái Nháp, Chờ duyệt, Chờ ký hoặc Đang ký.");
-
-    public static readonly Error ApprovalRequired =
-        Error.Forbidden("Contract.ApprovalRequired", "Hợp đồng của nhân viên phải được chủ doanh nghiệp hoặc quản lý hợp đồng duyệt trước khi gửi ký.");
-
-    public static readonly Error NotPendingApproval =
-        Error.Conflict("Contract.NotPendingApproval", "Hợp đồng không còn ở trạng thái chờ duyệt.");
-
-    public static readonly Error InvalidReturnReason =
-        Error.Validation("Contract.InvalidReturnReason", "Vui lòng ghi lý do trả lại (tối đa 500 ký tự).");
+        Error.Validation("Contract.CannotCancel", "Chỉ có thể hủy hợp đồng khi đang ở trạng thái Nháp, Chờ ký hoặc Đang ký.");
 
     public static readonly Error DocumentAccessDenied =
         Error.Unauthorized("Contract.DocumentAccessDenied", "Liên kết xem tài liệu không hợp lệ hoặc đã hết hạn.");

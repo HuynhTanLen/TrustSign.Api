@@ -69,6 +69,30 @@ public static class IdentityErrors
     public static readonly Error InvalidRepresentativeTitle =
         Error.Validation("Tenant.InvalidRepresentativeTitle", "Chức vụ người đại diện tối đa 100 ký tự.");
 
+    public static readonly Error InvalidRepresentativeEmail =
+        Error.Validation("Tenant.InvalidRepresentativeEmail", "Email người đại diện không hợp lệ.");
+
+    public static readonly Error InvalidApprovalRule =
+        Error.Validation("Tenant.InvalidApprovalRule", "Quy tắc duyệt cần ngưỡng không âm và 1 đến 3 người duyệt có họ tên, email hợp lệ, không trùng nhau.");
+
+    public static readonly Error ApproverIsAccountHolder =
+        Error.Validation("Tenant.ApproverIsAccountHolder", "Người duyệt phải là người khác tài khoản soạn hợp đồng.");
+
+    public static readonly Error ApproverIsCompanySigner =
+        Error.Validation("Tenant.ApproverIsCompanySigner", "Người duyệt phải khác người đại diện và người được ủy quyền ký.");
+
+    public static readonly Error InvalidSignatoryName =
+        Error.Validation("Tenant.InvalidSignatoryName", "Nhập họ tên người ký (tối đa 100 ký tự).");
+
+    public static readonly Error InvalidSignatoryTitle =
+        Error.Validation("Tenant.InvalidSignatoryTitle", "Nhập chức vụ người ký (tối đa 100 ký tự).");
+
+    public static readonly Error InvalidSignatoryEmail =
+        Error.Validation("Tenant.InvalidSignatoryEmail", "Email người ký không hợp lệ.");
+
+    public static readonly Error InvalidSignatoryAuthorization =
+        Error.Validation("Tenant.InvalidSignatoryAuthorization", "Nhập căn cứ ủy quyền của người ký (tối đa 200 ký tự), ví dụ số giấy ủy quyền.");
+
     public static readonly Error TenantNotFound =
         Error.NotFound("Tenant.NotFound", "Không tìm thấy doanh nghiệp.");
 
@@ -77,24 +101,6 @@ public static class IdentityErrors
 
     public static readonly Error TenantLocked =
         Error.Forbidden("Tenant.Locked", "Doanh nghiệp đang bị tạm khóa.");
-
-    public static readonly Error MemberNotFound =
-        Error.NotFound("Tenant.MemberNotFound", "Không tìm thấy thành viên trong doanh nghiệp.");
-
-    public static readonly Error AlreadyMember =
-        Error.Conflict("Tenant.AlreadyMember", "Người dùng này đã là thành viên của doanh nghiệp.");
-
-    public static readonly Error CannotRemoveSelf =
-        Error.Validation("Tenant.CannotRemoveSelf", "Không thể tự xóa chính mình khỏi doanh nghiệp.");
-
-    public static readonly Error CannotRemoveLastOwner =
-        Error.Validation("Tenant.CannotRemoveLastOwner", "Không thể xóa hoặc hạ quyền Chủ doanh nghiệp cuối cùng.");
-
-    public static readonly Error InvitationNotFound =
-        Error.NotFound("Tenant.InvitationNotFound", "Không tìm thấy lời mời hoặc lời mời không còn hiệu lực.");
-
-    public static readonly Error InvitationEmailMismatch =
-        Error.Forbidden("Tenant.InvitationEmailMismatch", "Lời mời này được gửi cho một địa chỉ email khác.");
 
     public static readonly Error EkycInvalidQr =
         Error.Validation("Ekyc.InvalidQr", "Không đọc được mã QR trên CCCD. Hãy chụp lại mặt thẻ có mã QR rõ nét, đủ sáng.");

@@ -7,11 +7,9 @@ public interface IContractRepository
 {
     /// <summary>
     /// Liệt kê hợp đồng của doanh nghiệp <paramref name="tenantId"/> (kèm danh sách người ký).
-    /// Nếu <paramref name="createdByUserId"/> có giá trị (vai trò Nhân viên), chỉ trả hợp đồng do người đó tạo (TC20).
     /// </summary>
     Task<IReadOnlyList<Contract>> ListByTenantAsync(
         Guid tenantId,
-        Guid? createdByUserId,
         string? query,
         ContractStatus? status,
         CancellationToken cancel);
@@ -36,8 +34,8 @@ public interface IContractRepository
 
     Task ReplaceSignersAsync(Contract contract, IReadOnlyList<ContractSigner> newSigners, CancellationToken cancel);
 
-    /// <summary>Quét và chuyển trạng thái các hợp đồng quá hạn sang Expired.</summary>
-    Task<int> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel);
+    /// <summary>Quét và chuyển trạng thái các hợp đồng quá hạn sang Expired; trả các hợp đồng vừa đổi để báo người tạo.</summary>
+    Task<IReadOnlyList<Contract>> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel);
 
     Task SaveChangesAsync(CancellationToken cancel);
 }

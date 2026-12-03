@@ -113,9 +113,8 @@ internal sealed class ContractInsightService(
 
     public async Task<TenantStatsDto> GetTenantStatsAsync(Guid tenantId, Guid actorUserId, TenantRole actorRole, CancellationToken cancel)
     {
-        Guid? creatorFilter = actorRole == TenantRole.Employee ? actorUserId : null;
         // shortcut: tải mọi hợp đồng của doanh nghiệp rồi đếm trong bộ nhớ, đủ cho quy mô khóa luận; nhiều chục nghìn hợp đồng thì chuyển sang GROUP BY trong SQL.
-        IReadOnlyList<Contract> all = await contracts.ListByTenantAsync(tenantId, creatorFilter, null, null, cancel);
+        IReadOnlyList<Contract> all = await contracts.ListByTenantAsync(tenantId, null, null, cancel);
         DateTimeOffset now = timeProvider.GetUtcNow();
         string thisMonth = ReportMonths.Key(now);
 

@@ -56,23 +56,6 @@ public interface IContractService
         SendContractRequestDto request,
         CancellationToken cancel = default);
 
-    /// <summary>Trình hợp đồng Nháp cho chủ doanh nghiệp hoặc quản lý hợp đồng duyệt, báo họ qua email.</summary>
-    Task<Result> SubmitForApprovalAsync(
-        Guid tenantId,
-        Guid actorUserId,
-        TenantRole actorRole,
-        Guid contractId,
-        CancellationToken cancel = default);
-
-    /// <summary>Trả hợp đồng đang chờ duyệt về Nháp kèm lý do, báo người soạn qua email.</summary>
-    Task<Result> ReturnForRevisionAsync(
-        Guid tenantId,
-        Guid actorUserId,
-        TenantRole actorRole,
-        Guid contractId,
-        string reason,
-        CancellationToken cancel = default);
-
     Task<Result> CancelAsync(
         Guid tenantId,
         Guid actorUserId,
@@ -93,11 +76,16 @@ public interface IContractService
         string token,
         CancellationToken cancel = default);
 
+    /// <param name="agreed">Người ký xác nhận đã đọc và đồng ý; false thì từ chối ghi nhận.</param>
     Task<Result> ProcessSignOrApproveAsync(
         Guid contractId,
         Guid signerId,
         string? signaturePng,
+        bool agreed,
         CancellationToken cancel = default);
+
+    /// <summary>Chuyển các hợp đồng quá hạn sang Hết hạn và báo người tạo; tiến trình nền gọi định kỳ. Trả số hợp đồng vừa hết hạn.</summary>
+    Task<int> ExpireDueAsync(CancellationToken cancel = default);
 
     /// <summary>Người điều phối khai báo người duyệt/ký của bên mình rồi chuyển lượt cho người đầu tiên.</summary>
     Task<Result> CoordinateAsync(

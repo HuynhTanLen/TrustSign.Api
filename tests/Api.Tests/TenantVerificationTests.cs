@@ -88,6 +88,61 @@ public sealed class TenantVerificationTests
         Assert.Null(tenant.VerifiedAt);
     }
 
+    [Fact]
+    public void Changing_the_representative_name_drops_verification_but_title_or_email_does_not()
+    {
+        Tenant tenant = FullTenant(Guid.NewGuid());
+        tenant.SubmitVerification(Now);
+        tenant.ApproveVerification(Now);
+
+        Assert.True(tenant.Update(tenant.Name, tenant.TaxCode, tenant.Address, null, null, " Nguyễn Văn A ", "Tổng Giám đốc", "gd@a.vn").IsSuccess);
+        Assert.Equal(TenantVerificationStatus.Verified, tenant.VerificationStatus);
+        Assert.Equal("gd@a.vn", tenant.RepresentativeEmail);
+
+        Assert.Equal(
+            IdentityErrors.InvalidRepresentativeEmail,
+            tenant.Update(tenant.Name, tenant.TaxCode, tenant.Address, null, null, "Nguyễn Văn A", null, "sai-email").Error);
+        Assert.Equal("gd@a.vn", tenant.RepresentativeEmail);
+
+        tenant.Update(tenant.Name, tenant.TaxCode, tenant.Address, null, null, "Trần Văn B", "Giám đốc", "gd@a.vn");
+        Assert.Equal(TenantVerificationStatus.Unverified, tenant.VerificationStatus);
+        Assert.Null(tenant.VerifiedAt);
+    }
+
+    [Fact]
+    public void Authorized_signatory_needs_all_fields_and_changing_it_keeps_verification()
+    {
+        Tenant tenant = FullTenant(Guid.NewGuid());
+        Assert.True(tenant.SignatorySameAsRepresentative);
+        tenant.SubmitVerification(Now);
+        tenant.ApproveVerification(Now);
+
+        var deputy = new Tenant.Signatory("Lê Văn Phó", "Phó Giám đốc", "Pho@A.vn", "Giấy ủy quyền số 01/2026/UQ ngày 02/12/2026");
+        Assert.Equal(IdentityErrors.InvalidSignatoryName, Tenant.ValidateSignatory(deputy with { Name = " " }));
+        Assert.Equal(IdentityErrors.InvalidSignatoryTitle, Tenant.ValidateSignatory(deputy with { Title = null }));
+        Assert.Equal(IdentityErrors.InvalidSignatoryEmail, Tenant.ValidateSignatory(deputy with { Email = "sai" }));
+        Assert.Equal(IdentityErrors.InvalidSignatoryAuthorization, Tenant.ValidateSignatory(deputy with { Authorization = "" }));
+        Assert.Equal(
+            IdentityErrors.InvalidSignatoryAuthorization,
+            Tenant.ValidateSignatory(deputy with { Authorization = new string('x', Tenant.MaxSignatoryAuthorizationLength + 1) }));
+
+        Result invalid = tenant.Update(tenant.Name, tenant.TaxCode, tenant.Address, null, null, tenant.RepresentativeName, null, null, deputy with { Email = null });
+        Assert.Equal(IdentityErrors.InvalidSignatoryEmail, invalid.Error);
+        Assert.True(tenant.SignatorySameAsRepresentative);
+
+        Assert.True(tenant.Update(tenant.Name, tenant.TaxCode, tenant.Address, null, null, tenant.RepresentativeName, null, null, deputy).IsSuccess);
+        Assert.False(tenant.SignatorySameAsRepresentative);
+        Assert.Equal("pho@a.vn", tenant.SignatoryEmail);
+        Assert.Equal(TenantVerificationStatus.Verified, tenant.VerificationStatus);
+
+        // Quay về người ký là người đại diện: các trường người ký được xóa.
+        Assert.True(tenant.Update(tenant.Name, tenant.TaxCode, tenant.Address, null, null, tenant.RepresentativeName, null).IsSuccess);
+        Assert.True(tenant.SignatorySameAsRepresentative);
+        Assert.Null(tenant.SignatoryName);
+        Assert.Null(tenant.SignatoryAuthorization);
+        Assert.Equal(TenantVerificationStatus.Verified, tenant.VerificationStatus);
+    }
+
     // ---------- Luồng dịch vụ ----------
 
     [Fact]

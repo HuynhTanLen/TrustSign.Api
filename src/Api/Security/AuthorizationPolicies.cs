@@ -6,8 +6,8 @@ namespace TrustSign.Api.Security;
 
 public static class AuthorizationPolicies
 {
+    // Mỗi doanh nghiệp chỉ có một tài khoản: token mang vai trò cũ (thành viên đã bị gỡ) không còn được vào.
     public const string TenantMember = "TenantMember";
-    public const string ContractManagerOrOwner = "ContractManagerOrOwner";
     public const string TenantOwnerOnly = "TenantOwnerOnly";
 
     public static IServiceCollection AddTrustSignAuthorization(this IServiceCollection services)
@@ -16,12 +16,8 @@ public static class AuthorizationPolicies
             .AddPolicy(TenantMember, policy => policy
                 .RequireAuthenticatedUser()
                 .RequireClaim(JwtClaims.TenantId)
-                .RequireClaim(JwtClaims.TenantStatus, nameof(TenantStatus.Active)))
-            .AddPolicy(ContractManagerOrOwner, policy => policy
-                .RequireAuthenticatedUser()
-                .RequireClaim(JwtClaims.TenantId)
                 .RequireClaim(JwtClaims.TenantStatus, nameof(TenantStatus.Active))
-                .RequireClaim(JwtClaims.TenantRole, nameof(TenantRole.TenantOwner), nameof(TenantRole.ContractManager)))
+                .RequireClaim(JwtClaims.TenantRole, nameof(TenantRole.TenantOwner)))
             .AddPolicy(TenantOwnerOnly, policy => policy
                 .RequireAuthenticatedUser()
                 .RequireClaim(JwtClaims.TenantId)

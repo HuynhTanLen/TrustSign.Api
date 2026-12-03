@@ -69,7 +69,7 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
                     .SetFontColor(PrimaryBlue)
                     .SimulateBold());
 
-                doc.Add(new Paragraph($"Số: {contractCode} · Ngày lập: {now:dd/MM/yyyy}")
+                doc.Add(new Paragraph($"Số: {contractCode} · Ngày lập: {now.ToOffset(VietnamTime.Offset):dd/MM/yyyy}")
                     .SetTextAlignment(TextAlignment.CENTER)
                     .SetFontSize(9.5f)
                     .SetFontColor(TextMuted)
@@ -185,7 +185,7 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
     /// <summary>Trang bìa: địa danh và ngày lập, tên hợp đồng, số, gói thầu, các bên; sau đó sang trang mới.</summary>
     private static void AddCover(Document doc, string[] lines, string contractCode, DateTimeOffset now)
     {
-        DateTimeOffset local = now.ToOffset(VietnamOffset);
+        DateTimeOffset local = now.ToOffset(VietnamTime.Offset);
         for (int i = 0; i < lines.Length; i++)
         {
             string line = lines[i].Trim();
@@ -415,7 +415,6 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
     // Tọa độ ô ký do giao diện tính trên khổ A4 (595×842); PDF tải lên có khổ khác thì co giãn theo tỷ lệ trang.
     private const float DesignWidth = 595f;
     private const float DesignHeight = 842f;
-    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
 
     public bool IsDecodableImage(byte[] image)
     {
@@ -666,7 +665,7 @@ internal sealed class ContractPdfGenerator : IContractPdfGenerator
     {
         PdfFont font = VietnamesePdfFontProvider.CreateFont();
         const float captionHeight = 10f;
-        string signedAt = stamp.SignedAt.ToOffset(VietnamOffset).ToString("dd/MM/yyyy HH:mm");
+        string signedAt = VietnamTime.Format(stamp.SignedAt);
 
         Div frame = new Div()
             .SetHeight(box.GetHeight())

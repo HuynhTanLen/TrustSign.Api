@@ -7,8 +7,10 @@ public static class ProblemDetailsExtensions
 {
     /// <summary>Mọi lỗi trả về theo Problem Details (RFC 9457), kèm mã theo dõi để tra log.</summary>
     public static IServiceCollection AddApiProblemDetails(this IServiceCollection services) =>
-        services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
-            context.ProblemDetails.Extensions["correlationId"] = context.HttpContext.TraceIdentifier);
+        services
+            .AddExceptionHandler<ConcurrencyExceptionHandler>()
+            .AddProblemDetails(options => options.CustomizeProblemDetails = context =>
+                context.ProblemDetails.Extensions["correlationId"] = context.HttpContext.TraceIdentifier);
 
     /// <summary>Đổi lỗi nghiệp vụ thành response: <c>return this.ToProblem(result.Error);</c></summary>
     public static ObjectResult ToProblem(this ControllerBase controller, Error error) =>

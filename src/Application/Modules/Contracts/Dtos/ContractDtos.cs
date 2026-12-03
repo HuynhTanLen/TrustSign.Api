@@ -58,7 +58,8 @@ public sealed record ContractDetailDto(
     IReadOnlyList<ContractSignerDto> Signers,
     IReadOnlyList<ContractSignatureDto> Signatures,
     IReadOnlyList<ContractEventDto> Events,
-    string? DocumentUrl);
+    string? DocumentUrl,
+    long? ContractValue = null);
 
 /// <summary>
 /// Soạn từ mẫu đã lưu (<paramref name="TemplateId"/>) hoặc từ nội dung soạn một lần (<paramref name="Content"/>,
@@ -89,6 +90,6 @@ public sealed record SetSignerItemDto(
 
 public sealed record SetSignersRequestDto(IReadOnlyList<SetSignerItemDto> Signers);
 
-public sealed record SendContractRequestDto(DateTimeOffset DueAt);
+/// <summary><paramref name="ContractValue"/>: giá trị hợp đồng (đồng), bắt buộc khi doanh nghiệp có quy tắc duyệt theo ngưỡng.</summary>
+public sealed record SendContractRequestDto(DateTimeOffset DueAt, long? ContractValue = null);
 
-public sealed record ReturnContractRequestDto(string Reason);

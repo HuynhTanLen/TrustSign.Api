@@ -38,7 +38,7 @@ public sealed class SigningController(ISigningSessionService signing) : Controll
     [HttpPost("{token}/sign")]
     public async Task<IActionResult> Sign(string token, [FromBody] SignContractRequestDto request, CancellationToken cancel)
     {
-        Result result = await signing.SignAsync(token, request.SignaturePng, cancel);
+        Result result = await signing.SignAsync(token, request.SignaturePng, request.Agreed, cancel);
         return result.IsSuccess ? Ok(new { success = true }) : this.ToProblem(result.Error);
     }
 

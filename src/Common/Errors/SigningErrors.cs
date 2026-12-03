@@ -20,4 +20,7 @@ public static class SigningErrors
 
     public static readonly Error SignatureImageInvalid =
         Error.Validation("Signing.SignatureImageInvalid", "Vui lòng vẽ chữ ký (ảnh PNG, tối đa 512 KB) trước khi ký.");
+
+    public static readonly Error ConsentRequired =
+        Error.Validation("Signing.ConsentRequired", "Vui lòng xác nhận đã đọc toàn bộ hợp đồng và đồng ý trước khi ký.");
 }

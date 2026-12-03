@@ -27,6 +27,10 @@ internal sealed class ContractConfiguration : IEntityTypeConfiguration<Contract>
         builder.HasKey(contract => contract.Id);
         builder.Property(contract => contract.Id).ValueGeneratedNever();
 
+        // Cột hệ thống xmin của PostgreSQL làm concurrency token (không thêm cột thật): hai lần gửi ký cùng lúc thì lần sau
+        // lưu thất bại, transaction rollback nên hạn mức chỉ bị trừ một lần.
+        builder.Property<uint>("xmin").HasColumnName("xmin").IsRowVersion();
+
         builder.Property(contract => contract.Code).HasMaxLength(32);
         builder.HasIndex(contract => contract.Code).IsUnique();
         builder.HasIndex(contract => new { contract.TenantId, contract.CreatedAt });

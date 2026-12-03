@@ -7,7 +7,13 @@ public sealed record CreateTenantRequestDto(
     string? ContactEmail = null,
     string? RepresentativeName = null,
     string? RepresentativeTitle = null,
-    string? Phone = null);
+    string? Phone = null,
+    string? RepresentativeEmail = null,
+    bool SignatorySameAsRepresentative = true,
+    string? SignatoryName = null,
+    string? SignatoryTitle = null,
+    string? SignatoryEmail = null,
+    string? SignatoryAuthorization = null);
 
 public sealed record UpdateTenantRequestDto(
     string Name,
@@ -16,7 +22,13 @@ public sealed record UpdateTenantRequestDto(
     string? ContactEmail = null,
     string? Phone = null,
     string? RepresentativeName = null,
-    string? RepresentativeTitle = null);
+    string? RepresentativeTitle = null,
+    string? RepresentativeEmail = null,
+    bool SignatorySameAsRepresentative = true,
+    string? SignatoryName = null,
+    string? SignatoryTitle = null,
+    string? SignatoryEmail = null,
+    string? SignatoryAuthorization = null);
 
 public sealed record TenantDto(
     Guid Id,
@@ -31,28 +43,23 @@ public sealed record TenantDto(
     string? RepresentativeTitle = null,
     string? Phone = null,
     string VerificationStatus = "Unverified",
-    string? VerificationRejectReason = null);
+    string? VerificationRejectReason = null,
+    string? RepresentativeEmail = null,
+    bool SignatorySameAsRepresentative = true,
+    string? SignatoryName = null,
+    string? SignatoryTitle = null,
+    string? SignatoryEmail = null,
+    string? SignatoryAuthorization = null,
+    long? ApprovalThreshold = null,
+    IReadOnlyList<ApproverDto>? Approvers = null);
+
+public sealed record ApproverDto(string FullName, string Title, string Email);
+
+/// <summary>Quy tắc duyệt theo giá trị hợp đồng; <paramref name="Threshold"/> null là tắt quy tắc.</summary>
+public sealed record ApprovalRuleRequestDto(long? Threshold, IReadOnlyList<ApproverDto>? Approvers);
 
 public sealed record TenantSessionResponseDto(
     TenantDto Tenant,
     string AccessToken,
     DateTimeOffset ExpiresAt,
     UserProfileDto User);
-
-public sealed record TenantMemberDto(
-    Guid UserId,
-    string FullName,
-    string Email,
-    string Role,
-    DateTimeOffset JoinedAt);
-
-public sealed record ChangeMemberRoleRequestDto(string Role);
-
-public sealed record CreateInvitationRequestDto(string Email, string Role);
-
-public sealed record TenantInvitationDto(
-    Guid Id,
-    string Email,
-    string Role,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset ExpiresAt);

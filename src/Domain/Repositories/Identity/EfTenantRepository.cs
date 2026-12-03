@@ -49,41 +49,6 @@ internal sealed class EfTenantRepository(TrustSignDbContext db) : ITenantReposit
         await db.SaveChangesAsync(cancel);
     }
 
-    public async Task AddMembershipAsync(Membership membership, CancellationToken cancel)
-    {
-        db.Memberships.Add(membership);
-        await db.SaveChangesAsync(cancel);
-    }
-
-    public void RemoveMembership(Membership membership)
-    {
-        db.Memberships.Remove(membership);
-    }
-
-    public Task<TenantInvitation?> FindInvitationByIdAsync(Guid invitationId, CancellationToken cancel) =>
-        db.TenantInvitations.FirstOrDefaultAsync(invitation => invitation.Id == invitationId, cancel);
-
-    public Task<TenantInvitation?> FindInvitationByTokenHashAsync(string tokenHash, CancellationToken cancel) =>
-        db.TenantInvitations.FirstOrDefaultAsync(invitation => invitation.TokenHash == tokenHash, cancel);
-
-    public async Task<IReadOnlyList<TenantInvitation>> GetPendingInvitationsAsync(
-        Guid tenantId,
-        DateTimeOffset now,
-        CancellationToken cancel) =>
-        await db.TenantInvitations
-            .Where(invitation =>
-                invitation.TenantId == tenantId &&
-                invitation.Status == InvitationStatus.Pending &&
-                invitation.ExpiresAt > now)
-            .OrderByDescending(invitation => invitation.CreatedAt)
-            .ToListAsync(cancel);
-
-    public async Task AddInvitationAsync(TenantInvitation invitation, CancellationToken cancel)
-    {
-        db.TenantInvitations.Add(invitation);
-        await db.SaveChangesAsync(cancel);
-    }
-
     public Task SaveChangesAsync(CancellationToken cancel) =>
         db.SaveChangesAsync(cancel);
 }
