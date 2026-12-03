@@ -7,6 +7,9 @@ public interface IAdminService
 {
     Task<IReadOnlyList<AdminTenantListItemDto>> ListTenantsAsync(CancellationToken cancel);
 
+    /// <summary>Số liệu tổng quan nền tảng: doanh nghiệp, doanh thu, thuê bao theo gói, chứng thư (RPT-02).</summary>
+    Task<AdminStatsDto> GetStatsAsync(CancellationToken cancel);
+
     Task<Result<AdminTenantProfileDto>> GetTenantAsync(Guid tenantId, CancellationToken cancel);
 
     Task<Result> LockTenantAsync(Guid adminUserId, Guid tenantId, string? reason, CancellationToken cancel);

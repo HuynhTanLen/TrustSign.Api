@@ -23,7 +23,8 @@ public sealed record ContractSignerSpec(
 /// </summary>
 public sealed class Contract
 {
-    public const int MaxSigners = 5;
+    // Đủ cho Bên A và liên danh 5 công ty cùng ký.
+    public const int MaxSigners = 6;
     public const long MaxPdfSizeBytes = 10 * 1024 * 1024; // 10 MB
 
     private readonly List<ContractSigner> _signers = [];
@@ -53,6 +54,18 @@ public sealed class Contract
     public string CurrentFileHash { get; private set; } = null!;
 
     public long FileSizeBytes { get; private set; }
+
+    /// <summary>Khóa của bản PDF đã ký số mới nhất (bằng revision của lượt ký gần nhất); chỉ có file này khi <see cref="HasSignedFile"/>.</summary>
+    public string SignedStorageKey => $"tenants/{TenantId:D}/contracts/{Id:D}/signed.pdf";
+
+    /// <summary>Bản PDF sau lượt ký số thứ <paramref name="revision"/> (đếm từ 1); lượt sau nối tiếp vào đúng bản này.</summary>
+    public string SignedRevisionKey(int revision) => $"tenants/{TenantId:D}/contracts/{Id:D}/signed/{revision}.pdf";
+
+    /// <summary>Đã có bản PDF mang chữ ký: mã băm hiện hành khác mã băm bản gốc.</summary>
+    public bool HasSignedFile => !string.Equals(CurrentFileHash, OriginalFileHash, StringComparison.Ordinal);
+
+    /// <summary>Ghi mã băm SHA-256 của bản PDF đã đóng chữ ký vừa lưu; bản gốc <see cref="OriginalFileHash"/> không bao giờ đổi.</summary>
+    public void RecordSignedFile(string sha256Hex) => CurrentFileHash = sha256Hex.Trim().ToLowerInvariant();
 
     public Guid CreatedByUserId { get; private set; }
 
@@ -200,25 +213,59 @@ public sealed class Contract
         return Result.Success();
     }
 
-    /// <summary>
-    /// Chuyển hợp đồng từ Nháp sang Chờ ký, khóa nội dung và kích hoạt lượt của người đầu tiên
-    /// (người đầu tiên có vai trò Signer hoặc Approver, bỏ qua Cc).
-    /// </summary>
-    public Result MarkSent(DateTimeOffset dueAt, DateTimeOffset now)
+    /// <summary>Nhân viên trình hợp đồng Nháp cho chủ hoặc quản lý duyệt; người nhận và ô ký bị khóa từ lúc này.</summary>
+    public Result SubmitForApproval()
     {
         if (Status != ContractStatus.Draft)
         {
             return ContractErrors.ContractNotEditable;
         }
 
+        if (CheckRecipients() is { } invalid)
+        {
+            return invalid;
+        }
+
+        Status = ContractStatus.PendingApproval;
+        return Result.Success();
+    }
+
+    /// <summary>Người duyệt trả hợp đồng về Nháp.</summary>
+    public Result ReturnToDraft()
+    {
+        if (Status != ContractStatus.PendingApproval)
+        {
+            return ContractErrors.NotPendingApproval;
+        }
+
+        Status = ContractStatus.Draft;
+        return Result.Success();
+    }
+
+    private Error? CheckRecipients()
+    {
         if (_signers.Count is 0 or > MaxSigners)
         {
             return ContractErrors.InvalidSigners;
         }
 
-        if (!_signers.Any(s => HasSignatureBox(s.Role)))
+        return _signers.Any(s => HasSignatureBox(s.Role)) ? null : ContractErrors.AtLeastOneSignerRequired;
+    }
+
+    /// <summary>
+    /// Chuyển hợp đồng từ Nháp hoặc Chờ duyệt sang Chờ ký, khóa nội dung và kích hoạt lượt của người đầu tiên
+    /// (người đầu tiên có vai trò Signer hoặc Approver, bỏ qua Cc).
+    /// </summary>
+    public Result MarkSent(DateTimeOffset dueAt, DateTimeOffset now)
+    {
+        if (Status is not (ContractStatus.Draft or ContractStatus.PendingApproval))
         {
-            return ContractErrors.AtLeastOneSignerRequired;
+            return ContractErrors.ContractNotEditable;
+        }
+
+        if (CheckRecipients() is { } invalid)
+        {
+            return invalid;
         }
 
         if (dueAt <= now)
@@ -247,9 +294,9 @@ public sealed class Contract
     /// </summary>
     public Result SignOrApproveCurrent(Guid signerId, DateTimeOffset now, string? signatureStorageKey = null)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        if (NotOpenForSigning(now) is { } closed)
         {
-            return ContractErrors.ContractNotEditable;
+            return closed;
         }
 
         ContractSigner? current = _signers.FirstOrDefault(s => s.Id == signerId);
@@ -284,9 +331,9 @@ public sealed class Contract
     /// </summary>
     public Result Coordinate(Guid coordinatorId, IReadOnlyList<ContractSignerSpec> recipients, DateTimeOffset now)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        if (NotOpenForSigning(now) is { } closed)
         {
-            return ContractErrors.ContractNotEditable;
+            return closed;
         }
 
         ContractSigner? coordinator = _signers.FirstOrDefault(s => s.Id == coordinatorId);
@@ -305,11 +352,11 @@ public sealed class Contract
             return ContractErrors.NotSignerTurn;
         }
 
+        // Bên đối tác chỉ có một lượt: một người vừa duyệt vừa ký (người cấp cao nhất của họ).
         if (recipients is null ||
-            recipients.Count == 0 ||
-            _signers.Count + recipients.Count > MaxSigners ||
-            recipients.Count(r => r.Role == RecipientRole.Signer) != 1 ||
-            recipients.Any(r => r.Role == RecipientRole.Coordinator))
+            recipients.Count != 1 ||
+            recipients[0].Role != RecipientRole.Signer ||
+            _signers.Count + 1 > MaxSigners)
         {
             return ContractErrors.InvalidCoordination;
         }
@@ -394,9 +441,9 @@ public sealed class Contract
     /// </summary>
     public Result DeclineCurrent(Guid signerId, string reason, DateTimeOffset now)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        if (NotOpenForSigning(now) is { } closed)
         {
-            return ContractErrors.ContractCannotCancel;
+            return closed;
         }
 
         ContractSigner? current = _signers.FirstOrDefault(s => s.Id == signerId);
@@ -425,8 +472,8 @@ public sealed class Contract
     /// </summary>
     public Result Cancel(DateTimeOffset now)
     {
-        // Bản nháp chưa gửi ai và chưa trừ hạn mức nên huỷ thẳng được.
-        if (Status is not (ContractStatus.Draft or ContractStatus.Pending or ContractStatus.Signing))
+        // Bản nháp và bản chờ duyệt chưa gửi ai, chưa trừ hạn mức nên huỷ thẳng được.
+        if (Status is not (ContractStatus.Draft or ContractStatus.PendingApproval or ContractStatus.Pending or ContractStatus.Signing))
         {
             return ContractErrors.ContractCannotCancel;
         }
@@ -438,14 +485,28 @@ public sealed class Contract
 
     public bool MarkExpiredIfDue(DateTimeOffset now)
     {
-        if (Status is not (ContractStatus.Pending or ContractStatus.Signing) ||
-            !DueAt.HasValue ||
-            now < DueAt.Value)
+        if (Status is not (ContractStatus.Pending or ContractStatus.Signing) || !IsPastDue(now))
         {
             return false;
         }
 
         Status = ContractStatus.Expired;
         return true;
+    }
+
+    private bool IsPastDue(DateTimeOffset now) => DueAt.HasValue && now >= DueAt.Value;
+
+    /// <summary>
+    /// Ký, duyệt, điều phối và từ chối chỉ hợp lệ khi hợp đồng còn mở. Quá hạn là chặn ngay, không chờ tiến trình quét
+    /// (chạy mỗi 10 phút) đổi trạng thái sang Hết hạn, nếu không người ký vẫn ký được một lúc sau khi trang đã báo hết hạn.
+    /// </summary>
+    private Error? NotOpenForSigning(DateTimeOffset now)
+    {
+        if (Status is not (ContractStatus.Pending or ContractStatus.Signing))
+        {
+            return ContractErrors.ContractNotSignable;
+        }
+
+        return IsPastDue(now) ? ContractErrors.ContractExpired : null;
     }
 }

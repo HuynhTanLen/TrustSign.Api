@@ -34,6 +34,12 @@ public interface IContractService
         IReadOnlyList<SetSignerItemDto>? signers,
         CancellationToken cancel = default);
 
+    /// <summary>
+    /// Kiểm file trước khi tạo hợp đồng, không lưu gì: phải là PDF hợp lệ và chưa có chữ ký số.
+    /// Lỗi trả về phân biệt file đã ký trên Chữ Tín với file ký ở nơi khác.
+    /// </summary>
+    Task<Result> CheckUploadAsync(ReadOnlyMemory<byte> pdfBytes, CancellationToken cancel = default);
+
     Task<Result> SetSignersAsync(
         Guid tenantId,
         Guid actorUserId,
@@ -48,6 +54,23 @@ public interface IContractService
         TenantRole actorRole,
         Guid contractId,
         SendContractRequestDto request,
+        CancellationToken cancel = default);
+
+    /// <summary>Trình hợp đồng Nháp cho chủ doanh nghiệp hoặc quản lý hợp đồng duyệt, báo họ qua email.</summary>
+    Task<Result> SubmitForApprovalAsync(
+        Guid tenantId,
+        Guid actorUserId,
+        TenantRole actorRole,
+        Guid contractId,
+        CancellationToken cancel = default);
+
+    /// <summary>Trả hợp đồng đang chờ duyệt về Nháp kèm lý do, báo người soạn qua email.</summary>
+    Task<Result> ReturnForRevisionAsync(
+        Guid tenantId,
+        Guid actorUserId,
+        TenantRole actorRole,
+        Guid contractId,
+        string reason,
         CancellationToken cancel = default);
 
     Task<Result> CancelAsync(

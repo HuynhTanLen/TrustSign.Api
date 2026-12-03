@@ -58,7 +58,7 @@ internal sealed class SigningSessionService(
             MaskEmail(signer.Email),
             signer.SignOrder,
             contract.Signers.Count,
-            DetermineState(contract, signer, token, now),
+            DetermineState(contract, signer, IsOtpVerified(token), now),
             contract.DueAt,
             fields,
             mediaSigner.CreateDocumentUrl(contract.TenantId, contract.Id, now),
@@ -146,7 +146,7 @@ internal sealed class SigningSessionService(
             return SigningErrors.OtpRequired;
         }
 
-        // Giữ cờ đã xác thực OTP (tự hết sau 5 phút) để lần bấm ký thứ hai nhận về thành công thay vì bị đòi OTP.
+        // Giữ cờ đã xác thực OTP (tự hết sau 30 phút, xem VerifiedLifetime) để lần bấm ký thứ hai nhận về thành công thay vì bị đòi OTP.
         return await contractService.ProcessSignOrApproveAsync(contractId, signerId, signaturePng, cancel);
     }
 
@@ -172,7 +172,13 @@ internal sealed class SigningSessionService(
             return SigningErrors.TokenInvalid;
         }
 
-        string finalReason = string.IsNullOrWhiteSpace(reason) ? "Người nhận từ chối ký hợp đồng" : reason.Trim();
+        // Từ chối kết thúc hợp đồng của cả các bên nên cần OTP như khi ký; chỉ có liên kết thì chưa đủ.
+        if (!IsOtpVerified(token))
+        {
+            return SigningErrors.OtpRequired;
+        }
+
+        string finalReason =string.IsNullOrWhiteSpace(reason) ? "Người nhận từ chối ký hợp đồng" : reason.Trim();
         return await contractService.DeclineAsync(contractId, signerId, finalReason, cancel);
     }
 
@@ -201,21 +207,30 @@ internal sealed class SigningSessionService(
         return (contract, signer);
     }
 
-    private string DetermineState(Contract contract, ContractSigner signer, string token, DateTimeOffset now)
+    /// <summary>
+    /// Việc của chính người này luôn được báo trước (đã ký, đã từ chối) dù hợp đồng sau đó hoàn tất hay quá hạn;
+    /// chỉ người còn việc phải làm mới thấy "Expired" khi hợp đồng đã đóng (hủy, hết hạn, người khác từ chối, quá hạn).
+    /// </summary>
+    internal static string DetermineState(Contract contract, ContractSigner signer, bool otpVerified, DateTimeOffset now)
     {
-        if (contract.Status is ContractStatus.Cancelled or ContractStatus.Expired or ContractStatus.Declined ||
-            (contract.DueAt.HasValue && now > contract.DueAt.Value))
+        if (signer.Status == SignerStatus.Signed)
+        {
+            return "Signed";
+        }
+
+        if (signer.Status == SignerStatus.Declined)
+        {
+            return "Declined";
+        }
+
+        bool pastDue = contract.DueAt.HasValue && now >= contract.DueAt.Value &&
+            contract.Status is ContractStatus.Pending or ContractStatus.Signing;
+        if (contract.Status is ContractStatus.Cancelled or ContractStatus.Expired or ContractStatus.Declined || pastDue)
         {
             return "Expired";
         }
 
-        return signer.Status switch
-        {
-            SignerStatus.Signed => "Signed",
-            SignerStatus.Declined => "Declined",
-            SignerStatus.Current => IsOtpVerified(token) ? "ReadyToSign" : "AwaitingOtp",
-            _ => "NotYourTurn",
-        };
+        return signer.Status == SignerStatus.Current ? (otpVerified ? "ReadyToSign" : "AwaitingOtp") : "NotYourTurn";
     }
 
     private bool IsOtpVerified(string token) =>

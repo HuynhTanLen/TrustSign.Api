@@ -14,6 +14,7 @@ public static class ContractsModule
         services.AddSingleton<IContractPdfGenerator, ContractPdfGenerator>();
         services.AddScoped<ITemplateService, TemplateService>();
         services.AddScoped<IContractService, ContractService>();
+        services.AddScoped<IContractInsightService, ContractInsightService>();
 
         return services;
     }

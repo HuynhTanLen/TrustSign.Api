@@ -21,11 +21,17 @@ public static class ContractErrors
     public static readonly Error InvalidPdfFile =
         Error.Validation("Contract.InvalidPdfFile", "Tệp tải lên phải là định dạng PDF hợp lệ và dung lượng tối đa 10 MB.");
 
+    public static readonly Error PdfSignedBySystem =
+        Error.Validation("Contract.PdfSignedBySystem", "File này đã được ký trên Chữ Tín nên không dùng để tạo hợp đồng mới được. Muốn kiểm tra file, hãy vào trang Xác minh.");
+
+    public static readonly Error PdfAlreadySigned =
+        Error.Validation("Contract.PdfAlreadySigned", "File này đã có chữ ký số không do Chữ Tín cấp. Vui lòng tải lên bản chưa ký.");
+
     public static readonly Error ContractNotEditable =
         Error.Validation("Contract.NotEditable", "Chỉ có thể chỉnh sửa hợp đồng khi đang ở trạng thái Nháp.");
 
     public static readonly Error InvalidSigners =
-        Error.Validation("Contract.InvalidSigners", "Hợp đồng phải có từ 1 đến 5 người nhận với đầy đủ họ tên và địa chỉ email hợp lệ.");
+        Error.Validation("Contract.InvalidSigners", "Hợp đồng phải có từ 1 đến 6 người nhận với đầy đủ họ tên và địa chỉ email hợp lệ.");
 
     public static Error InvalidSignerName(int order) =>
         Error.Validation("Contract.InvalidSignerName", $"Người nhận thứ {order}: họ tên phải từ 1 đến 100 ký tự.");
@@ -42,8 +48,26 @@ public static class ContractErrors
     public static readonly Error InvalidDueDate =
         Error.Validation("Contract.InvalidDueDate", "Thời hạn ký phải lớn hơn thời điểm hiện tại.");
 
+    public static readonly Error ContractNotSignable =
+        Error.Conflict("Contract.NotSignable", "Hợp đồng không còn ở trạng thái chờ ký (đã hoàn tất, bị từ chối, bị hủy hoặc hết hạn).");
+
+    public static readonly Error SignedPdfFailed =
+        Error.Conflict("Contract.SignedPdfFailed", "Không đóng được chữ ký lên file PDF của hợp đồng (file có thể bị hỏng). Vui lòng thử lại hoặc liên hệ người khởi tạo.");
+
+    public static readonly Error ContractExpired =
+        Error.Conflict("Contract.Expired", "Hợp đồng đã quá hạn ký.");
+
     public static readonly Error ContractCannotCancel =
-        Error.Validation("Contract.CannotCancel", "Chỉ có thể hủy hợp đồng khi đang ở trạng thái Nháp, Chờ ký hoặc Đang ký.");
+        Error.Validation("Contract.CannotCancel", "Chỉ có thể hủy hợp đồng khi đang ở trạng thái Nháp, Chờ duyệt, Chờ ký hoặc Đang ký.");
+
+    public static readonly Error ApprovalRequired =
+        Error.Forbidden("Contract.ApprovalRequired", "Hợp đồng của nhân viên phải được chủ doanh nghiệp hoặc quản lý hợp đồng duyệt trước khi gửi ký.");
+
+    public static readonly Error NotPendingApproval =
+        Error.Conflict("Contract.NotPendingApproval", "Hợp đồng không còn ở trạng thái chờ duyệt.");
+
+    public static readonly Error InvalidReturnReason =
+        Error.Validation("Contract.InvalidReturnReason", "Vui lòng ghi lý do trả lại (tối đa 500 ký tự).");
 
     public static readonly Error DocumentAccessDenied =
         Error.Unauthorized("Contract.DocumentAccessDenied", "Liên kết xem tài liệu không hợp lệ hoặc đã hết hạn.");
@@ -70,5 +94,5 @@ public static class ContractErrors
         Error.Validation("Contract.NotCoordinator", "Người nhận này không có quyền điều phối.");
 
     public static readonly Error InvalidCoordination =
-        Error.Validation("Contract.InvalidCoordination", "Cần khai báo đúng một người ký, có thể thêm người duyệt hoặc Cc; tổng số người nhận của hợp đồng tối đa 5.");
+        Error.Validation("Contract.InvalidCoordination", "Cần khai báo đúng một người ký bên đối tác (người này vừa duyệt vừa ký); tổng số người nhận của hợp đồng tối đa 6.");
 }

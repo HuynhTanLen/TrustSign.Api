@@ -5,7 +5,9 @@ using TrustSign.Application.Modules.Contracts;
 using TrustSign.Application.Modules.Media;
 using TrustSign.Application.Modules.Signing;
 using TrustSign.Common;
+using TrustSign.Common.Enums;
 using TrustSign.Common.Errors;
+using TrustSign.Domain.Entities.Contracts;
 
 namespace TrustSign.Api.Tests;
 
@@ -57,6 +59,78 @@ public sealed class SigningSessionServiceTests
         Result badToken = await service.SignAsync("not-a-token", null, TestContext.Current.CancellationToken);
         Assert.Equal(SigningErrors.TokenInvalid, badToken.Error);
         Assert.Equal(SigningErrors.TokenInvalid, service.VerifyOtp("not-a-token", "1").Error);
+    }
+
+    [Fact]
+    public async Task Decline_requires_verified_otp_so_the_link_alone_cannot_stop_a_contract()
+    {
+        int declined = 0;
+        IContractService contractService = Stub.Create<IContractService>(new()
+        {
+            [nameof(IContractService.DeclineAsync)] = _ => { declined++; return Task.FromResult(Result.Success()); }
+        });
+        SigningSessionService service = new(null!, contractService, _storage, null!, null!, _cache, TimeProvider.System, NullLogger<SigningSessionService>.Instance);
+        string token = NewToken();
+
+        Result noOtp = await service.DeclineAsync(token, "Sai giá", TestContext.Current.CancellationToken);
+        Assert.Equal(SigningErrors.OtpRequired, noOtp.Error);
+        Assert.Equal(0, declined);
+
+        _cache.Set($"signing_otp:{token}", "123456");
+        Assert.True(service.VerifyOtp(token, "123456").Value.Verified);
+
+        Assert.True((await service.DeclineAsync(token, "Sai giá", TestContext.Current.CancellationToken)).IsSuccess);
+        Assert.Equal(1, declined);
+    }
+
+    private static readonly DateTimeOffset Sent = new(2026, 11, 8, 9, 0, 0, TimeSpan.Zero);
+
+    private static Contract SentContract(int signers = 2)
+    {
+        Contract c = Contract.CreateDraft(Guid.NewGuid(), Guid.NewGuid(), "HD-S", "HĐ", null, "k", new string('a', 64), 100, Guid.NewGuid(), "A", Sent).Value;
+        c.SetSigners([.. Enumerable.Range(1, signers).Select(i => new ContractSignerSpec($"Người {i}", $"n{i}@x.vn"))], Sent);
+        c.MarkSent(Sent.AddDays(3), Sent);
+        return c;
+    }
+
+    [Fact]
+    public void Completed_contract_still_tells_each_signer_they_signed_even_after_the_due_date()
+    {
+        Contract c = SentContract();
+        c.SignOrApproveCurrent(c.Signers[0].Id, Sent);
+        c.SignOrApproveCurrent(c.Signers[1].Id, Sent);
+        DateTimeOffset afterDue = Sent.AddDays(10);
+
+        Assert.Equal(ContractStatus.Completed, c.Status);
+        Assert.All(c.Signers, s => Assert.Equal("Signed", SigningSessionService.DetermineState(c, s, otpVerified: true, afterDue)));
+    }
+
+    [Fact]
+    public void Declined_contract_tells_the_decliner_Declined_and_everyone_else_Expired()
+    {
+        Contract c = SentContract(signers: 3);
+        c.SignOrApproveCurrent(c.Signers[0].Id, Sent);
+        c.DeclineCurrent(c.Signers[1].Id, "Sai giá", Sent);
+
+        Assert.Equal("Signed", SigningSessionService.DetermineState(c, c.Signers[0], false, Sent));
+        Assert.Equal("Declined", SigningSessionService.DetermineState(c, c.Signers[1], false, Sent));
+        Assert.Equal("Expired", SigningSessionService.DetermineState(c, c.Signers[2], false, Sent));
+    }
+
+    [Fact]
+    public void Open_contract_reports_turn_otp_and_overdue_state_per_signer()
+    {
+        Contract c = SentContract();
+
+        Assert.Equal("AwaitingOtp", SigningSessionService.DetermineState(c, c.Signers[0], otpVerified: false, Sent));
+        Assert.Equal("ReadyToSign", SigningSessionService.DetermineState(c, c.Signers[0], otpVerified: true, Sent));
+        Assert.Equal("NotYourTurn", SigningSessionService.DetermineState(c, c.Signers[1], otpVerified: true, Sent));
+
+        // Quá hạn nhưng tiến trình quét chưa đổi trạng thái: trang ký đã báo hết hạn và API cũng chặn ký.
+        Assert.Equal("Expired", SigningSessionService.DetermineState(c, c.Signers[0], true, Sent.AddDays(3)));
+
+        c.Cancel(Sent);
+        Assert.Equal("Expired", SigningSessionService.DetermineState(c, c.Signers[0], true, Sent));
     }
 
     [Theory]

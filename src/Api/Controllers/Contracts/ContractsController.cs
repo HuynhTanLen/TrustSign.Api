@@ -124,6 +124,24 @@ public sealed class ContractsController(IContractService contractService) : Cont
             : this.ToProblem(result.Error);
     }
 
+    /// <summary>Kiểm file ngay khi chọn để báo trước; <see cref="Upload"/> vẫn tự kiểm lại.</summary>
+    [Authorize(Policy = AuthorizationPolicies.TenantMember)]
+    [HttpPost("upload/check")]
+    [RequestSizeLimit(11 * 1024 * 1024)]
+    public async Task<IActionResult> CheckUpload([FromForm] IFormFile? file, CancellationToken cancel)
+    {
+        if (file is null || file.Length is <= 0 or > Contract.MaxPdfSizeBytes)
+        {
+            return this.ToProblem(ContractErrors.InvalidPdfFile);
+        }
+
+        await using MemoryStream ms = new((int)file.Length);
+        await file.CopyToAsync(ms, cancel);
+
+        Result result = await contractService.CheckUploadAsync(ms.ToArray(), cancel);
+        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
+    }
+
     [Authorize(Policy = AuthorizationPolicies.TenantMember)]
     [HttpPut("{id:guid}/signers")]
     public async Task<IActionResult> SetSigners(
@@ -157,6 +175,39 @@ public sealed class ContractsController(IContractService contractService) : Cont
         }
 
         Result result = await contractService.SendForSigningAsync(tenantId, userId, role, id, request, cancel);
+        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.TenantMember)]
+    [HttpPost("{id:guid}/submit")]
+    public async Task<IActionResult> Submit(Guid id, CancellationToken cancel)
+    {
+        if (User.GetTenantId() is not { } tenantId ||
+            User.GetUserId() is not { } userId ||
+            User.GetTenantRole() is not { } role)
+        {
+            return this.ToProblem(IdentityErrors.TenantAccessDenied);
+        }
+
+        Result result = await contractService.SubmitForApprovalAsync(tenantId, userId, role, id, cancel);
+        return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
+    }
+
+    [Authorize(Policy = AuthorizationPolicies.ContractManagerOrOwner)]
+    [HttpPost("{id:guid}/return")]
+    public async Task<IActionResult> Return(
+        Guid id,
+        [FromBody] ReturnContractRequestDto request,
+        CancellationToken cancel)
+    {
+        if (User.GetTenantId() is not { } tenantId ||
+            User.GetUserId() is not { } userId ||
+            User.GetTenantRole() is not { } role)
+        {
+            return this.ToProblem(IdentityErrors.TenantAccessDenied);
+        }
+
+        Result result = await contractService.ReturnForRevisionAsync(tenantId, userId, role, id, request.Reason, cancel);
         return result.IsSuccess ? NoContent() : this.ToProblem(result.Error);
     }
 

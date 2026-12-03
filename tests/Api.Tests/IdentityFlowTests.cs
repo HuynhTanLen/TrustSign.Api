@@ -359,6 +359,17 @@ public sealed class IdentityFlowTests
         Assert.Equal("Tổng Giám đốc", ownerUpdate.Value.RepresentativeTitle);
         Assert.Equal("0909888999", ownerUpdate.Value.Phone);
 
+        // Chủ thứ hai sửa thông tin không được đè tên người đại diện bằng tên của mình.
+        await _tenants.ChangeMemberRoleAsync(
+            tenantId, owner.User.Id, employee.User.Id, nameof(TenantRole.TenantOwner), CancellationToken.None);
+        _identity.Name = "Người Chủ Thứ Hai";
+        Result<TenantDto> coOwnerUpdate = await _tenants.UpdateCurrentTenantAsync(
+            tenantId,
+            employee.User.Id,
+            new UpdateTenantRequestDto("Tên Đã Đổi", "0101234567-001", "Cần Thơ", "owner_new@comp.vn", "0909888999", null, "Tổng Giám đốc"),
+            CancellationToken.None);
+        Assert.Equal("Nguyễn Văn Chủ", coOwnerUpdate.Value.RepresentativeName);
+
         // Gọi GetCurrentTenantAsync trả về TenantDto đầy đủ
         Result<TenantDto> current = await _tenants.GetCurrentTenantAsync(tenantId, owner.User.Id, CancellationToken.None);
         Assert.True(current.IsSuccess);

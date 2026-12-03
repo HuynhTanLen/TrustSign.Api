@@ -10,5 +10,7 @@ namespace TrustSign.Application.Modules.Signing;
 public static class SigningModule
 {
     public static IServiceCollection AddSigningModule(this IServiceCollection services) =>
-        services.AddScoped<ISigningSessionService, SigningSessionService>();
+        services
+            .AddScoped<ISigningSessionService, SigningSessionService>()
+            .AddScoped<ISavedSignatureService, SavedSignatureService>();
 }

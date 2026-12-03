@@ -54,7 +54,7 @@ public sealed class ContractStateMachineTests
         Contract c = Contract.CreateDraft(Guid.NewGuid(), Guid.NewGuid(), "HD-2", "HĐ", null, "k", new string('a', 64), 100, Guid.NewGuid(), "A", Now).Value;
         c.SetSigners([new ContractSignerSpec("Người 1", "n1@x.vn")], Now);
 
-        Assert.Equal(ContractErrors.ContractNotEditable, c.SignOrApproveCurrent(c.Signers[0].Id, Now).Error);
+        Assert.Equal(ContractErrors.ContractNotSignable, c.SignOrApproveCurrent(c.Signers[0].Id, Now).Error);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public sealed class ContractStateMachineTests
         Assert.True(c.DeclineCurrent(SignerAt(c, 2), "Sai giá", Now).IsSuccess);
 
         Assert.Equal(ContractStatus.Declined, c.Status);
-        Assert.Equal(ContractErrors.ContractNotEditable, c.SignOrApproveCurrent(SignerAt(c, 3), Now).Error);
+        Assert.Equal(ContractErrors.ContractNotSignable, c.SignOrApproveCurrent(SignerAt(c, 3), Now).Error);
         Assert.Equal(ContractErrors.ContractCannotCancel, c.Cancel(Now).Error);
     }
 
@@ -97,6 +97,40 @@ public sealed class ContractStateMachineTests
         Assert.Equal(ContractStatus.Completed, done.Status);
     }
 
+    [Fact]
+    public void Sign_decline_and_coordinate_are_refused_after_the_due_date_even_before_the_sweep_runs()
+    {
+        // Hạn là Now + 3 ngày; hợp đồng vẫn đang Pending vì tiến trình quét (10 phút một lần) chưa chạy.
+        DateTimeOffset late = Now.AddDays(3);
+
+        Contract sign = SentContract();
+        Assert.Equal(ContractErrors.ContractExpired, sign.SignOrApproveCurrent(SignerAt(sign, 1), late).Error);
+        Assert.Equal(SignerStatus.Current, sign.Signers.Single(s => s.SignOrder == 1).Status);
+        Assert.Equal(ContractStatus.Pending, sign.Status);
+
+        Contract decline = SentContract();
+        Assert.Equal(ContractErrors.ContractExpired, decline.DeclineCurrent(SignerAt(decline, 1), "Muộn", late).Error);
+        Assert.Equal(ContractStatus.Pending, decline.Status);
+
+        Contract coordinate = SentWithCoordinator();
+        Assert.Equal(
+            ContractErrors.ContractExpired,
+            coordinate.Coordinate(SignerAt(coordinate, 2), [new ContractSignerSpec("Ký B", "k@b.vn")], late).Error);
+
+        // Còn trong hạn một giây thì vẫn ký được.
+        Contract ontime = SentContract();
+        Assert.True(ontime.SignOrApproveCurrent(SignerAt(ontime, 1), late.AddSeconds(-1)).IsSuccess);
+    }
+
+    [Fact]
+    public void Decline_on_a_closed_contract_reports_not_signable_not_cannot_cancel()
+    {
+        Contract done = SentContract(signers: 1);
+        done.SignOrApproveCurrent(SignerAt(done, 1), Now);
+
+        Assert.Equal(ContractErrors.ContractNotSignable, done.DeclineCurrent(SignerAt(done, 1), "Muộn", Now).Error);
+    }
+
     // Bên A ký (1) → đầu mối bên B điều phối (2, giữ ô ký cho bên B) → Cc (3).
     private static Contract SentWithCoordinator()
     {
@@ -118,21 +152,19 @@ public sealed class ContractStateMachineTests
         Guid coordinatorId = SignerAt(c, 2);
 
         Result result = c.Coordinate(coordinatorId, [
-            new ContractSignerSpec("Pháp chế B", "lan@b.vn", Role: RecipientRole.Approver),
             new ContractSignerSpec("Giám đốc B", "minh@b.vn", Role: RecipientRole.Signer),
         ], Now);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(
-            [("gd@a.vn", SignerStatus.Signed), ("tu@b.vn", SignerStatus.Signed), ("lan@b.vn", SignerStatus.Current), ("minh@b.vn", SignerStatus.Waiting), ("kt@a.vn", SignerStatus.Waiting)],
+            [("gd@a.vn", SignerStatus.Signed), ("tu@b.vn", SignerStatus.Signed), ("minh@b.vn", SignerStatus.Current), ("kt@a.vn", SignerStatus.Waiting)],
             c.Signers.OrderBy(s => s.SignOrder).Select(s => (s.Email, s.Status)));
-        Assert.Equal([1, 2, 3, 4, 5], c.Signers.OrderBy(s => s.SignOrder).Select(s => s.SignOrder));
+        Assert.Equal([1, 2, 3, 4], c.Signers.OrderBy(s => s.SignOrder).Select(s => s.SignOrder));
 
         ContractSigner signerB = c.Signers.Single(s => s.Email == "minh@b.vn");
         Assert.Equal((2, 300f, 80f, 170f, 50f), (signerB.PageNumber, signerB.BoxX, signerB.BoxY, signerB.BoxWidth, signerB.BoxHeight));
 
         Assert.True(c.SignOrApproveCurrent(SignerAt(c, 3), Now).IsSuccess);
-        Assert.True(c.SignOrApproveCurrent(SignerAt(c, 4), Now).IsSuccess);
         Assert.Equal(ContractStatus.Completed, c.Status);
     }
 
@@ -147,10 +179,9 @@ public sealed class ContractStateMachineTests
         Assert.Equal(ContractErrors.InvalidCoordination, c.Coordinate(coordinatorId, [new ContractSignerSpec("K1", "k1@b.vn"), new ContractSignerSpec("K2", "k2@b.vn")], Now).Error);
         Assert.Equal(ContractErrors.InvalidCoordination, c.Coordinate(coordinatorId, [new ContractSignerSpec("Đ", "d@b.vn", Role: RecipientRole.Coordinator), new ContractSignerSpec("K", "k@b.vn")], Now).Error);
         Assert.Equal(ContractErrors.InvalidSignerEmail(3), c.Coordinate(coordinatorId, [new ContractSignerSpec("K", "sai-email")], Now).Error);
-        // Vượt tối đa 5 người nhận (đang có 3).
+        // Bên đối tác chỉ một lượt: không khai thêm người duyệt riêng.
         Assert.Equal(ContractErrors.InvalidCoordination, c.Coordinate(coordinatorId, [
-            new ContractSignerSpec("D1", "d1@b.vn", Role: RecipientRole.Approver),
-            new ContractSignerSpec("D2", "d2@b.vn", Role: RecipientRole.Approver),
+            new ContractSignerSpec("D", "d@b.vn", Role: RecipientRole.Approver),
             new ContractSignerSpec("K", "k@b.vn"),
         ], Now).Error);
 
