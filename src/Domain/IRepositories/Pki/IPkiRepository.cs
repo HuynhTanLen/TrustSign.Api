@@ -16,6 +16,9 @@ public interface IPkiRepository
 
     Task<IReadOnlyList<IssuedCertificate>> ListIssuedBySerialsAsync(IReadOnlyCollection<string> serialNumbers, CancellationToken cancel);
 
+    /// <summary>Chứng thư đã cấp, mới nhất trước, tối đa <paramref name="limit"/> bản.</summary>
+    Task<IReadOnlyList<IssuedCertificate>> ListIssuedAsync(int limit, CancellationToken cancel);
+
     /// <summary>Số chứng thư đã cấp và số đã thu hồi (RPT-02).</summary>
     Task<(int Issued, int Revoked)> CountIssuedAsync(CancellationToken cancel);
 

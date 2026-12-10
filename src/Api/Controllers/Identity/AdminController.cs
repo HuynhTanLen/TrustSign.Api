@@ -75,6 +75,29 @@ public sealed class AdminController(IAdminService admin, ITenantVerificationServ
     public Task<IActionResult> UnlockUser(Guid id, CancellationToken cancel) =>
         AsAdminAsync(adminId => admin.UnlockUserAsync(adminId, id, cancel));
 
+    /// <summary>CA nội bộ và chứng thư đã cấp (F14); tên doanh nghiệp là bên gửi hợp đồng, kể cả khi người ký là đối tác ngoài.</summary>
+    [HttpGet("certificates")]
+    public async Task<IActionResult> ListCertificates(CancellationToken cancel)
+    {
+        CertificateListDto list = await pki.ListCertificatesAsync(cancel);
+        Dictionary<Guid, string> names = (await admin.ListTenantsAsync(cancel)).ToDictionary(t => t.Id, t => t.Name);
+        return Ok(new
+        {
+            list.Authority,
+            Items = list.Items.Select(c => new
+            {
+                c.Serial,
+                c.Subject,
+                c.SubjectEmail,
+                TenantName = names.GetValueOrDefault(c.TenantId, "Không rõ"),
+                c.ValidFrom,
+                c.ValidTo,
+                c.Revoked,
+                c.RevokeReason,
+            }),
+        });
+    }
+
     /// <summary>Thu hồi chứng thư của một lượt ký (F14); trang xác minh và chi tiết hợp đồng sẽ báo chữ ký không còn hợp lệ.</summary>
     [HttpPost("certificates/{serial}/revoke")]
     public Task<IActionResult> RevokeCertificate(string serial, [FromBody] AdminRejectVerificationRequestDto request, CancellationToken cancel) =>

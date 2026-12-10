@@ -1,3 +1,6 @@
+using Org.BouncyCastle.Asn1.X509;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.X509;
 using TrustSign.Application.Modules.Audit;
 using TrustSign.Common;
 using TrustSign.Common.Errors;
@@ -20,6 +23,24 @@ internal sealed class PkiService(
 
     public Task<(int Issued, int Revoked)> CountCertificatesAsync(CancellationToken cancel) =>
         repository.CountIssuedAsync(cancel);
+
+    // shortcut: trả tối đa 500 chứng thư mới nhất, không phân trang; thêm phân trang khi số lượt ký vượt mức này.
+    private const int ListLimit = 500;
+
+    public async Task<CertificateListDto> ListCertificatesAsync(CancellationToken cancel)
+    {
+        (CaKeyPair root, CaKeyPair issuing) = await authority.GetAsync(cancel);
+        int keyBits = ((RsaKeyParameters)issuing.Certificate.GetPublicKey()).Modulus.BitLength;
+        CertificateAuthorityDto ca = new(CommonName(root.Certificate), CommonName(issuing.Certificate), $"RSA-{keyBits} / {issuing.Certificate.SigAlgName}");
+
+        IReadOnlyList<IssuedCertificate> issued = await repository.ListIssuedAsync(ListLimit, cancel);
+        return new CertificateListDto(ca, issued
+            .Select(c => new IssuedCertificateDto(c.SerialNumber, c.SubjectName, c.Email, c.TenantId, c.NotBefore, c.NotAfter, c.IsRevoked, c.RevokeReason))
+            .ToList());
+    }
+
+    private static string CommonName(X509Certificate certificate) =>
+        certificate.SubjectDN.GetValueList(X509Name.CN).FirstOrDefault() ?? certificate.SubjectDN.ToString();
 
     public async Task<Result> RevokeAsync(Guid adminId, string serialNumber, string reason, CancellationToken cancel)
     {
