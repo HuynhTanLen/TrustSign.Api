@@ -1,3 +1,5 @@
+using iText.Kernel.Pdf;
+using iText.Kernel.Pdf.Canvas.Parser;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TrustSign.Application.Modules.Identity;
@@ -253,6 +255,27 @@ public sealed class SubscriptionFlowTests
         Assert.Equal(SubscriptionErrors.SubscriptionExpired.Code, consume.Error.Code);
     }
 
+    /// <summary>Trả tiền là bắt đầu kỳ hạn mức mới, kể cả khi còn hạn hoặc khi tác vụ nền chưa kịp chuyển gói sang Hết hạn.</summary>
+    [Theory]
+    [InlineData(10)] // còn hạn, đã dùng hết lượt, gia hạn cùng gói
+    [InlineData(30)] // vừa hết hạn, trạng thái lưu vẫn là Active
+    public void Paying_again_restores_the_quota(int daysAfterPurchase)
+    {
+        Plan plan = Plan.Create("Cơ bản", 199_000, 30, 2, isTrial: false, isActive: true, _clock.GetUtcNow()).Value;
+        Subscription sub = Subscription.StartTrial(Guid.NewGuid(), plan, _clock.GetUtcNow());
+        sub.ApplyPaidPlan(plan, _clock.GetUtcNow());
+        _clock.Current = _clock.Current.AddDays(daysAfterPurchase - 1);
+        Assert.True(sub.TryConsumeQuota(_clock.GetUtcNow()));
+        Assert.True(sub.TryConsumeQuota(_clock.GetUtcNow()));
+        _clock.Current = _clock.Current.AddDays(1);
+        Assert.False(sub.TryConsumeQuota(_clock.GetUtcNow()));
+
+        sub.ApplyPaidPlan(plan, _clock.GetUtcNow());
+
+        Assert.Equal(0, sub.QuotaUsed);
+        Assert.True(sub.TryConsumeQuota(_clock.GetUtcNow()));
+    }
+
     [Fact]
     public async Task Generate_invoice_receipt_pdf_returns_valid_pdf_SUB06()
     {
@@ -296,6 +319,14 @@ public sealed class SubscriptionFlowTests
         // Header PDF chuẩn: 4 bytes đầu là %PDF
         string header = System.Text.Encoding.ASCII.GetString(pdfResult.Value.Take(4).ToArray());
         Assert.Equal("%PDF", header);
+
+        // Webhook chạy lúc 09:00 UTC, khách ở Việt Nam phải thấy 16:00.
+        using var pdf = new PdfDocument(new PdfReader(new MemoryStream(pdfResult.Value)));
+        string text = PdfTextExtractor.GetTextFromPage(pdf.GetPage(1));
+        Assert.Contains("Ngày tạo: 29/10/2026 16:00", text);
+        Assert.Contains("Thanh toán lúc: 29/10/2026 16:00", text);
+        Assert.DoesNotContain("support@trustsign.vn", text);
+        Assert.Contains("không thay thế hóa đơn giá trị gia tăng", text.ReplaceLineEndings(" "));
     }
 
     private sealed class FakeClock(DateTimeOffset initial) : TimeProvider
@@ -404,6 +435,9 @@ public sealed class SubscriptionFlowTests
             }
             return Task.FromResult(count);
         }
+
+        public Task<IReadOnlyList<Subscription>> ListExpiringBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancel) =>
+            Task.FromResult<IReadOnlyList<Subscription>>(_subscriptions.Where(s => s.ExpiresAt >= from && s.ExpiresAt <= to).ToList());
 
         // IInvoiceRepository
         public Task<IReadOnlyList<Invoice>> ListPaidSinceAsync(DateTimeOffset since, CancellationToken cancel) =>

@@ -8,6 +8,9 @@ namespace TrustSign.Domain.Entities.Subscriptions;
 /// </summary>
 public sealed class Subscription
 {
+    /// <summary>Nhắc trước khi hết hạn bao lâu, và báo muộn nhất bao lâu sau khi hết hạn.</summary>
+    public static readonly TimeSpan ReminderWindow = TimeSpan.FromDays(3);
+
     private Subscription()
     {
     }
@@ -32,6 +35,14 @@ public sealed class Subscription
     public DateTimeOffset QuotaPeriodStart { get; private set; }
 
     public DateTimeOffset UpdatedAt { get; private set; }
+
+    /// <summary>
+    /// <see cref="ExpiresAt"/> của kỳ đã nhắc sắp hết hạn. Lưu ngày hết hạn chứ không lưu cờ: gia hạn làm ngày đổi nên kỳ sau tự được nhắc lại.
+    /// </summary>
+    public DateTimeOffset? ExpiringNoticeFor { get; private set; }
+
+    /// <summary><see cref="ExpiresAt"/> của kỳ đã báo hết hạn.</summary>
+    public DateTimeOffset? ExpiredNoticeFor { get; private set; }
 
     public static Subscription StartTrial(Guid tenantId, Plan trialPlan, DateTimeOffset now) => new()
     {
@@ -72,12 +83,9 @@ public sealed class Subscription
             ExpiresAt = now.AddDays(plan.DurationDays);
         }
 
-        if (Status == SubscriptionStatus.Expired)
-        {
-            QuotaUsed = 0;
-            QuotaPeriodStart = now;
-        }
-
+        // Mỗi lần trả tiền mở một kỳ hạn mức mới; nếu giữ số đã dùng thì khách hết lượt gia hạn xong vẫn không gửi ký được.
+        QuotaUsed = 0;
+        QuotaPeriodStart = now;
         Status = SubscriptionStatus.Active;
         QuotaLimit = plan.MonthlyQuota;
         UpdatedAt = now;
@@ -94,6 +102,26 @@ public sealed class Subscription
         Status = SubscriptionStatus.Expired;
         UpdatedAt = now;
         return true;
+    }
+
+    /// <summary>Cần nhắc sắp hết hạn: còn tối đa <see cref="ReminderWindow"/> và kỳ này chưa nhắc.</summary>
+    public bool NeedsExpiringNotice(DateTimeOffset now) =>
+        now < ExpiresAt && ExpiresAt - now <= ReminderWindow && ExpiringNoticeFor != ExpiresAt;
+
+    /// <summary>Cần báo đã hết hạn: mới hết hạn trong <see cref="ReminderWindow"/> và kỳ này chưa báo.</summary>
+    public bool NeedsExpiredNotice(DateTimeOffset now) =>
+        now >= ExpiresAt && now - ExpiresAt <= ReminderWindow && ExpiredNoticeFor != ExpiresAt;
+
+    public void MarkNoticeSent(DateTimeOffset now)
+    {
+        if (now < ExpiresAt)
+        {
+            ExpiringNoticeFor = ExpiresAt;
+        }
+        else
+        {
+            ExpiredNoticeFor = ExpiresAt;
+        }
     }
 
     /// <summary>Bắt đầu kỳ hạn mức mới nếu đã qua một tháng kể từ đầu kỳ hiện tại.</summary>

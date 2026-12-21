@@ -48,7 +48,7 @@ internal sealed class PdfSignatureVerifier(
         Dictionary<string, IssuedCertificate> issued = (await repository.ListIssuedBySerialsAsync(serials, cancel))
             .ToDictionary(c => c.SerialNumber, StringComparer.Ordinal);
 
-        return raws.Select(r => new PdfSignatureInfo(
+        List<PdfSignatureInfo> infos = raws.Select(r => new PdfSignatureInfo(
                 r.Field,
                 Attribute(r.Cert.SubjectDN, X509Name.CN) ?? r.Cert.SubjectDN.ToString(),
                 Email(r.Cert),
@@ -62,6 +62,21 @@ internal sealed class PdfSignatureVerifier(
                 issued.GetValueOrDefault(r.Cert.SerialNumber.ToString(16))?.ContractId,
                 r.PagesChanged))
             .ToList();
+
+        // Chẩn đoán "đã bị can thiệp": cho biết chữ ký hỏng ở toàn vẹn hay ở chuỗi tin cậy, kèm giờ ký và hạn chứng thư.
+        for (int i = 0; i < raws.Count; i++)
+        {
+            logger.LogInformation(
+                "Chữ ký {Field}: toàn vẹn={Integrity}, chuỗi tin cậy={Trusted}, giờ ký={SignedAt:o}, chứng thư hiệu lực {NotBefore:o} đến {NotAfter:o}",
+                raws[i].Field,
+                infos[i].IntegrityValid,
+                infos[i].TrustedChain,
+                infos[i].SignedAt,
+                raws[i].Cert.NotBefore,
+                raws[i].Cert.NotAfter);
+        }
+
+        return infos;
     }
 
     private static List<Raw> ReadSignatures(byte[] pdf)

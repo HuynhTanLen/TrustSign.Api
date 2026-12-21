@@ -93,6 +93,9 @@ public static class IdentityErrors
     public static readonly Error InvalidSignatoryAuthorization =
         Error.Validation("Tenant.InvalidSignatoryAuthorization", "Nhập căn cứ ủy quyền của người ký (tối đa 200 ký tự), ví dụ số giấy ủy quyền.");
 
+    public static readonly Error InvalidBusinessRegistration =
+        Error.Validation("Tenant.InvalidBusinessRegistration", "Ngày trên giấy đăng ký kinh doanh không hợp lệ: không được ở tương lai, ngày cấp không trước ngày đăng ký lần đầu, nơi cấp tối đa 200 ký tự.");
+
     public static readonly Error TenantNotFound =
         Error.NotFound("Tenant.NotFound", "Không tìm thấy doanh nghiệp.");
 

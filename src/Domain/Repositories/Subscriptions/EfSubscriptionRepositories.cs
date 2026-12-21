@@ -94,6 +94,11 @@ internal sealed class EfSubscriptionRepository(TrustSignDbContext db) : ISubscri
                     .SetProperty(sub => sub.UpdatedAt, now),
                 cancel);
 
+    public async Task<IReadOnlyList<Subscription>> ListExpiringBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancel) =>
+        await db.Subscriptions
+            .Where(sub => sub.ExpiresAt >= from && sub.ExpiresAt <= to)
+            .ToListAsync(cancel);
+
     public Task SaveChangesAsync(CancellationToken cancel) => db.SaveChangesAsync(cancel);
 }
 

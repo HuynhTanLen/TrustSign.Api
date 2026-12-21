@@ -25,6 +25,7 @@ public static class SubscriptionsModule
             sp.GetRequiredService<IOptions<QuotaOptions>>().Value.EnforceQuota
                 ? sp.GetRequiredService<QuotaService>()
                 : new UnmeteredQuotaService());
+        services.AddScoped<ISubscriptionReminderService, SubscriptionReminderService>();
         services.AddScoped<IInvoicePdfService, InvoicePdfService>();
 
         services.AddHostedService<SubscriptionExpirationWorker>();

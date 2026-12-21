@@ -147,6 +147,10 @@ namespace TrustSign.Domain.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("due_at");
 
+                    b.Property<DateTimeOffset?>("DueReminderSentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_reminder_sent_at");
+
                     b.Property<long>("FileSizeBytes")
                         .HasColumnType("bigint")
                         .HasColumnName("file_size_bytes");
@@ -722,6 +726,24 @@ namespace TrustSign.Domain.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("created_by_user_id");
 
+                    b.Property<DateOnly?>("FirstRegisteredOn")
+                        .HasColumnType("date")
+                        .HasColumnName("first_registered_on");
+
+                    b.Property<string>("LicenseIssuedBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("license_issued_by");
+
+                    b.Property<DateOnly?>("LicenseIssuedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("license_issued_on");
+
+                    b.Property<string>("LicenseNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("license_number");
+
                     b.Property<string>("LockReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
@@ -1294,9 +1316,17 @@ namespace TrustSign.Domain.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<DateTimeOffset?>("ExpiredNoticeFor")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expired_notice_for");
+
                     b.Property<DateTimeOffset>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
+
+                    b.Property<DateTimeOffset?>("ExpiringNoticeFor")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expiring_notice_for");
 
                     b.Property<Guid>("PlanId")
                         .HasColumnType("uuid")

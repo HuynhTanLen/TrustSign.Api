@@ -13,7 +13,11 @@ public sealed record CreateTenantRequestDto(
     string? SignatoryName = null,
     string? SignatoryTitle = null,
     string? SignatoryEmail = null,
-    string? SignatoryAuthorization = null);
+    string? SignatoryAuthorization = null,
+    DateOnly? FirstRegisteredOn = null,
+    DateOnly? LicenseIssuedOn = null,
+    string? LicenseIssuedBy = null,
+    string? LicenseNumber = null);
 
 public sealed record UpdateTenantRequestDto(
     string Name,
@@ -28,7 +32,11 @@ public sealed record UpdateTenantRequestDto(
     string? SignatoryName = null,
     string? SignatoryTitle = null,
     string? SignatoryEmail = null,
-    string? SignatoryAuthorization = null);
+    string? SignatoryAuthorization = null,
+    DateOnly? FirstRegisteredOn = null,
+    DateOnly? LicenseIssuedOn = null,
+    string? LicenseIssuedBy = null,
+    string? LicenseNumber = null);
 
 public sealed record TenantDto(
     Guid Id,
@@ -51,7 +59,11 @@ public sealed record TenantDto(
     string? SignatoryEmail = null,
     string? SignatoryAuthorization = null,
     long? ApprovalThreshold = null,
-    IReadOnlyList<ApproverDto>? Approvers = null);
+    IReadOnlyList<ApproverDto>? Approvers = null,
+    DateOnly? FirstRegisteredOn = null,
+    DateOnly? LicenseIssuedOn = null,
+    string? LicenseIssuedBy = null,
+    string? LicenseNumber = null);
 
 public sealed record ApproverDto(string FullName, string Title, string Email);
 

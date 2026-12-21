@@ -1053,6 +1053,37 @@ public sealed class ContractFlowTests : IDisposable
         Assert.Equal(0, await _contractService.ExpireDueAsync(Cancel));
     }
 
+    [Fact]
+    public async Task Contract_due_within_a_day_reminds_current_signer_and_creator_once()
+    {
+        await SendTwoSignerContractAsync(dueAt: _clock.GetUtcNow().AddDays(3));
+        _emails.All.Clear();
+
+        Assert.Equal(0, await _contractService.RemindDueSoonAsync(Cancel));
+        Assert.Empty(_emails.All);
+
+        _clock.Current = _clock.Current.AddDays(2).AddHours(1);
+        Assert.Equal(1, await _contractService.RemindDueSoonAsync(Cancel));
+        Assert.Equal(["gd@a.vn", "owner@chutin.vn"], _emails.All.Select(e => e.To));
+        Assert.All(_emails.All, e => Assert.Contains("ắp hết hạn ký", e.Subject));
+        Assert.All(_emails.All, e => Assert.Contains("03/11/2026 16:00", e.HtmlBody));
+        Assert.Contains("/sign/", _emails.All[0].HtmlBody);
+
+        Assert.Equal(0, await _contractService.RemindDueSoonAsync(Cancel));
+        Assert.Equal(2, _emails.All.Count);
+    }
+
+    [Fact]
+    public async Task Contract_sent_with_less_than_a_day_left_is_not_reminded_right_after_the_invitation()
+    {
+        await SendTwoSignerContractAsync(dueAt: _clock.GetUtcNow().AddHours(20));
+        _emails.All.Clear();
+
+        _clock.Current = _clock.Current.AddMinutes(10);
+        Assert.Equal(0, await _contractService.RemindDueSoonAsync(Cancel));
+        Assert.Empty(_emails.All);
+    }
+
     private async Task<Guid> SendTwoSignerContractAsync(DateTimeOffset dueAt)
     {
         UseCompanySigner("gd@a.vn");
@@ -1309,6 +1340,11 @@ public sealed class ContractFlowTests : IDisposable
 
         public Task<IReadOnlyList<Contract>> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel) =>
             Task.FromResult<IReadOnlyList<Contract>>(_contracts.Where(c => c.MarkExpiredIfDue(now)).ToList());
+
+        public Task<IReadOnlyList<Contract>> ListDueReminderCandidatesAsync(DateTimeOffset now, DateTimeOffset until, CancellationToken cancel) =>
+            Task.FromResult<IReadOnlyList<Contract>>(_contracts
+                .Where(c => c.Status is ContractStatus.Pending or ContractStatus.Signing && c.DueReminderSentAt is null && c.DueAt > now && c.DueAt <= until)
+                .ToList());
 
         public Task ReplaceSignersAsync(Contract contract, IReadOnlyList<ContractSigner> newSigners, CancellationToken cancel) =>
             Task.CompletedTask;

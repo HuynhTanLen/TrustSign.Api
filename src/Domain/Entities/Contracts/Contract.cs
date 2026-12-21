@@ -27,6 +27,9 @@ public sealed class Contract
     public const int MaxSigners = 6;
     public const long MaxPdfSizeBytes = 10 * 1024 * 1024; // 10 MB
 
+    /// <summary>Nhắc trước hạn ký bao lâu.</summary>
+    public static readonly TimeSpan DueReminderLead = TimeSpan.FromHours(24);
+
     private readonly List<ContractSigner> _signers = [];
 
     private Contract()
@@ -76,6 +79,9 @@ public sealed class Contract
     public DateTimeOffset? SentAt { get; private set; }
 
     public DateTimeOffset? DueAt { get; private set; }
+
+    /// <summary>Lúc đã gửi email nhắc sắp tới hạn ký; mỗi hợp đồng nhắc một lần.</summary>
+    public DateTimeOffset? DueReminderSentAt { get; private set; }
 
     /// <summary>Giá trị hợp đồng (đồng) người gửi khai lúc gửi ký; căn cứ áp quy tắc duyệt theo ngưỡng.</summary>
     public long? ContractValue { get; private set; }
@@ -468,6 +474,15 @@ public sealed class Contract
         Status = ContractStatus.Expired;
         return true;
     }
+
+    /// <summary>Còn tối đa <see cref="DueReminderLead"/> tới hạn mà chưa nhắc; hợp đồng gửi khi đã sát hạn thì thư mời vừa gửi là đủ.</summary>
+    public bool NeedsDueReminder(DateTimeOffset now) =>
+        Status is ContractStatus.Pending or ContractStatus.Signing &&
+        DueReminderSentAt is null &&
+        DueAt is { } due && due > now && due - now <= DueReminderLead &&
+        SentAt < due - DueReminderLead;
+
+    public void MarkDueReminderSent(DateTimeOffset now) => DueReminderSentAt = now;
 
     private bool IsPastDue(DateTimeOffset now) => DueAt.HasValue && now >= DueAt.Value;
 

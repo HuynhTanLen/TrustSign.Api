@@ -45,6 +45,21 @@ public sealed class Tenant
 
     public string? Phone { get; private set; }
 
+    /// <summary>Ngày đăng ký doanh nghiệp lần đầu trên giấy chứng nhận ĐKKD.</summary>
+    public DateOnly? FirstRegisteredOn { get; private set; }
+
+    /// <summary>Ngày cấp của lần đăng ký thay đổi gần nhất; null nếu chưa thay đổi lần nào.</summary>
+    public DateOnly? LicenseIssuedOn { get; private set; }
+
+    public string? LicenseIssuedBy { get; private set; }
+
+    public const int MaxLicenseIssuedByLength = 200;
+
+    /// <summary>Số giấy chứng nhận ĐKKD (thường trùng mã số thuế).</summary>
+    public string? LicenseNumber { get; private set; }
+
+    public const int MaxLicenseNumberLength = 50;
+
     /// <summary>Ngưỡng giá trị hợp đồng (đồng) từ đó phải qua người duyệt trước người ký Bên A; null là không có quy tắc.</summary>
     public long? ApprovalThreshold { get; private set; }
 
@@ -86,7 +101,8 @@ public sealed class Tenant
         string? representativeTitle = null,
         string? phone = null,
         string? representativeEmail = null,
-        Signatory? signatory = null) => new Tenant
+        Signatory? signatory = null,
+        BusinessRegistration? registration = null) => new Tenant
     {
         Id = Guid.CreateVersion7(now),
         Name = name.Trim(),
@@ -101,12 +117,41 @@ public sealed class Tenant
         VerificationStatus = TenantVerificationStatus.Unverified,
         CreatedByUserId = createdByUserId,
         CreatedAt = now
-    }.WithSignatory(signatory);
+    }.WithSignatory(signatory).WithRegistration(registration);
 
     /// <summary>Người ký do người dùng nhập; null nghĩa là trùng người đại diện.</summary>
     public sealed record Signatory(string? Name, string? Title, string? Email, string? Authorization);
 
     public const int MaxSignatoryAuthorizationLength = 200;
+
+    /// <summary>Thông tin trên giấy chứng nhận ĐKKD do người dùng nhập; mọi trường đều tùy chọn.</summary>
+    public sealed record BusinessRegistration(DateOnly? FirstRegisteredOn, DateOnly? IssuedOn, string? IssuedBy, string? Number = null);
+
+    /// <summary>Ngày không ở tương lai, ngày cấp không trước ngày đăng ký lần đầu, nơi cấp không quá dài.</summary>
+    public static Error? ValidateRegistration(BusinessRegistration? registration, DateOnly today)
+    {
+        if (registration is null)
+        {
+            return null;
+        }
+
+        bool invalid =
+            registration.FirstRegisteredOn > today ||
+            registration.IssuedOn > today ||
+            registration.IssuedOn < registration.FirstRegisteredOn ||
+            registration.IssuedBy?.Trim().Length > MaxLicenseIssuedByLength ||
+            registration.Number?.Trim().Length > MaxLicenseNumberLength;
+        return invalid ? IdentityErrors.InvalidBusinessRegistration : null;
+    }
+
+    private Tenant WithRegistration(BusinessRegistration? registration)
+    {
+        FirstRegisteredOn = registration?.FirstRegisteredOn;
+        LicenseIssuedOn = registration?.IssuedOn;
+        LicenseIssuedBy = string.IsNullOrWhiteSpace(registration?.IssuedBy) ? null : registration.IssuedBy.Trim();
+        LicenseNumber = string.IsNullOrWhiteSpace(registration?.Number) ? null : registration.Number.Trim();
+        return this;
+    }
 
     public sealed record Approver(string FullName, string Title, string Email);
 
@@ -281,7 +326,8 @@ public sealed class Tenant
         string? representativeName,
         string? representativeTitle,
         string? representativeEmail = null,
-        Signatory? signatory = null)
+        Signatory? signatory = null,
+        BusinessRegistration? registration = null)
     {
         string trimmedName = name.Trim();
         if (string.IsNullOrWhiteSpace(trimmedName) || trimmedName.Length > 200)
@@ -346,6 +392,7 @@ public sealed class Tenant
         RepresentativeTitle = string.IsNullOrWhiteSpace(representativeTitle) ? null : representativeTitle.Trim();
         RepresentativeEmail = string.IsNullOrWhiteSpace(representativeEmail) ? null : User.NormalizeEmail(representativeEmail);
         WithSignatory(signatory);
+        WithRegistration(registration);
         return Result.Success();
     }
 }

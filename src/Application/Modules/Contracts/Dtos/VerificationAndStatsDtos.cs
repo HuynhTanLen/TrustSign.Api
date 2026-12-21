@@ -12,7 +12,7 @@ public sealed record VerifiedSignatureDto(
     string? Title);
 
 /// <summary>Một mắt xích nhật ký hash-chain; Ok = false từ mắt xích bị sửa trở đi.</summary>
-public sealed record VerifiedEventDto(int Index, string Title, string PrevHash, string Hash, bool Ok);
+public sealed record VerifiedEventDto(int Index, string Title, string PrevHash, string Hash, bool Ok, DateTimeOffset At);
 
 /// <summary>
 /// Kết quả xác minh (F12). Outcome: "Valid", "Tampered" hoặc "NotFound". MatchedBy cho biết nhận ra hợp đồng bằng gì:

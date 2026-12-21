@@ -117,5 +117,12 @@ internal sealed class EfContractRepository(TrustSignDbContext db) : IContractRep
         return due;
     }
 
+    public async Task<IReadOnlyList<Contract>> ListDueReminderCandidatesAsync(DateTimeOffset now, DateTimeOffset until, CancellationToken cancel) =>
+        await db.Contracts
+            .Include(c => c.Signers)
+            .Where(c => (c.Status == ContractStatus.Pending || c.Status == ContractStatus.Signing) &&
+                        c.DueReminderSentAt == null && c.DueAt > now && c.DueAt <= until)
+            .ToListAsync(cancel);
+
     public Task SaveChangesAsync(CancellationToken cancel) => db.SaveChangesAsync(cancel);
 }

@@ -143,6 +143,30 @@ public sealed class TenantVerificationTests
         Assert.Equal(TenantVerificationStatus.Verified, tenant.VerificationStatus);
     }
 
+    [Fact]
+    public void Business_registration_is_validated_and_stored_on_create_and_update()
+    {
+        DateOnly today = new(2026, 11, 11);
+        var ok = new Tenant.BusinessRegistration(new DateOnly(2020, 3, 5), new DateOnly(2024, 8, 1), " Sở Tài chính TP. Hồ Chí Minh ", " 0100109106 ");
+        Assert.Null(Tenant.ValidateRegistration(ok, today));
+        Assert.Null(Tenant.ValidateRegistration(null, today));
+        Assert.Null(Tenant.ValidateRegistration(new Tenant.BusinessRegistration(null, null, null), today));
+        Assert.Equal(IdentityErrors.InvalidBusinessRegistration, Tenant.ValidateRegistration(ok with { FirstRegisteredOn = today.AddDays(1) }, today));
+        Assert.Equal(IdentityErrors.InvalidBusinessRegistration, Tenant.ValidateRegistration(ok with { IssuedOn = new DateOnly(2019, 1, 1) }, today));
+        Assert.Equal(IdentityErrors.InvalidBusinessRegistration, Tenant.ValidateRegistration(ok with { IssuedBy = new string('x', 201) }, today));
+        Assert.Equal(IdentityErrors.InvalidBusinessRegistration, Tenant.ValidateRegistration(ok with { Number = new string('1', 51) }, today));
+
+        Tenant created = Tenant.Create("Công ty TNHH A", "0100109106", "1 Lê Lợi, Hà Nội", null, Guid.NewGuid(), Now, registration: ok);
+        Assert.Equal(new DateOnly(2020, 3, 5), created.FirstRegisteredOn);
+        Assert.Equal(new DateOnly(2024, 8, 1), created.LicenseIssuedOn);
+        Assert.Equal("Sở Tài chính TP. Hồ Chí Minh", created.LicenseIssuedBy);
+        Assert.Equal("0100109106", created.LicenseNumber);
+
+        created.Update(created.Name, created.TaxCode, created.Address, null, null, created.RepresentativeName, null, registration: null);
+        Assert.Null(created.FirstRegisteredOn);
+        Assert.Null(created.LicenseIssuedBy);
+    }
+
     // ---------- Luồng dịch vụ ----------
 
     [Fact]

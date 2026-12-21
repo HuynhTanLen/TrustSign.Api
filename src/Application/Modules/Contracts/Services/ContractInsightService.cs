@@ -89,7 +89,8 @@ internal sealed class ContractInsightService(
                 ContractService.ToEventDto(e).Title,
                 e.PrevHash,
                 e.Hash,
-                AuditEvent.VerifyChain(chain.Take(i + 1).ToList())))
+                AuditEvent.VerifyChain(chain.Take(i + 1).ToList()),
+                e.CreatedAt))
             .ToList();
 
         // Phần nối sau chữ ký cuối chỉ tính là bị sửa khi nó làm trang hiển thị khác đi; còn lại chỉ cảnh báo.

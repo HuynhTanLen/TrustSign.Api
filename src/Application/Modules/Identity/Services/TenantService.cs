@@ -70,6 +70,12 @@ internal sealed class TenantService(
             return signatoryError;
         }
 
+        Tenant.BusinessRegistration registration = new(request.FirstRegisteredOn, request.LicenseIssuedOn, request.LicenseIssuedBy, request.LicenseNumber);
+        if (Tenant.ValidateRegistration(registration, DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime)) is { } registrationError)
+        {
+            return registrationError;
+        }
+
         User? user = await users.FindByIdAsync(userId, cancel);
         if (user is null)
         {
@@ -95,7 +101,8 @@ internal sealed class TenantService(
             request.RepresentativeTitle,
             request.Phone,
             request.RepresentativeEmail,
-            signatory);
+            signatory,
+            registration);
 
         Membership ownerMembership = Membership.Create(tenant.Id, user.Id, TenantRole.TenantOwner, now);
         await tenants.AddTenantWithOwnerAsync(tenant, ownerMembership, cancel);
@@ -143,6 +150,12 @@ internal sealed class TenantService(
             return IdentityErrors.TenantAccessDenied;
         }
 
+        Tenant.BusinessRegistration registration = new(request.FirstRegisteredOn, request.LicenseIssuedOn, request.LicenseIssuedBy, request.LicenseNumber);
+        if (Tenant.ValidateRegistration(registration, DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime)) is { } registrationError)
+        {
+            return registrationError;
+        }
+
         Result updateResult = tenant.Update(
             request.Name,
             request.TaxCode,
@@ -152,7 +165,8 @@ internal sealed class TenantService(
             request.RepresentativeName,
             request.RepresentativeTitle,
             request.RepresentativeEmail,
-            SignatoryOf(request.SignatorySameAsRepresentative, request.SignatoryName, request.SignatoryTitle, request.SignatoryEmail, request.SignatoryAuthorization));
+            SignatoryOf(request.SignatorySameAsRepresentative, request.SignatoryName, request.SignatoryTitle, request.SignatoryEmail, request.SignatoryAuthorization),
+            registration);
 
         if (updateResult.IsFailure)
         {
@@ -312,7 +326,11 @@ internal sealed class TenantService(
         tenant.SignatoryEmail,
         tenant.SignatoryAuthorization,
         tenant.ApprovalThreshold,
-        tenant.Approvers.Select(a => new ApproverDto(a.FullName, a.Title, a.Email)).ToList());
+        tenant.Approvers.Select(a => new ApproverDto(a.FullName, a.Title, a.Email)).ToList(),
+        tenant.FirstRegisteredOn,
+        tenant.LicenseIssuedOn,
+        tenant.LicenseIssuedBy,
+        tenant.LicenseNumber);
 
     /// <summary>Trùng người đại diện thì không có người ký riêng, các trường người ký client gửi kèm bị bỏ qua.</summary>
     private static Tenant.Signatory? SignatoryOf(bool sameAsRepresentative, string? name, string? title, string? email, string? authorization) =>

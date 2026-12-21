@@ -18,5 +18,8 @@ public interface ISubscriptionRepository
     /// <summary>Chuyển mọi thuê bao quá hạn sang Hết hạn, trả số bản ghi đã đổi (TC18).</summary>
     Task<int> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel);
 
+    /// <summary>Thuê bao của mọi doanh nghiệp có ngày hết hạn trong khoảng [<paramref name="from"/>, <paramref name="to"/>].</summary>
+    Task<IReadOnlyList<Subscription>> ListExpiringBetweenAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancel);
+
     Task SaveChangesAsync(CancellationToken cancel);
 }

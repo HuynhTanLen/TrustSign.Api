@@ -87,6 +87,9 @@ public interface IContractService
     /// <summary>Chuyển các hợp đồng quá hạn sang Hết hạn và báo người tạo; tiến trình nền gọi định kỳ. Trả số hợp đồng vừa hết hạn.</summary>
     Task<int> ExpireDueAsync(CancellationToken cancel = default);
 
+    /// <summary>Nhắc người đang tới lượt và người tạo khi còn tối đa 24 giờ tới hạn ký; tiến trình nền gọi định kỳ. Trả số hợp đồng vừa nhắc.</summary>
+    Task<int> RemindDueSoonAsync(CancellationToken cancel = default);
+
     /// <summary>Người điều phối khai báo người duyệt/ký của bên mình rồi chuyển lượt cho người đầu tiên.</summary>
     Task<Result> CoordinateAsync(
         Guid contractId,

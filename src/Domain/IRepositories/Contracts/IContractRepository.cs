@@ -37,5 +37,8 @@ public interface IContractRepository
     /// <summary>Quét và chuyển trạng thái các hợp đồng quá hạn sang Expired; trả các hợp đồng vừa đổi để báo người tạo.</summary>
     Task<IReadOnlyList<Contract>> ExpireDueAsync(DateTimeOffset now, CancellationToken cancel);
 
+    /// <summary>Hợp đồng đang chờ ký (kèm người ký) có hạn ký trong khoảng (<paramref name="now"/>, <paramref name="until"/>] mà chưa nhắc.</summary>
+    Task<IReadOnlyList<Contract>> ListDueReminderCandidatesAsync(DateTimeOffset now, DateTimeOffset until, CancellationToken cancel);
+
     Task SaveChangesAsync(CancellationToken cancel);
 }

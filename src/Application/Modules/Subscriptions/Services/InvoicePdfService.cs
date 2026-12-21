@@ -1,4 +1,5 @@
 using System.Globalization;
+using TrustSign.Application.Modules.Contracts;
 using TrustSign.Application.Shared.Pdf;
 using TrustSign.Common;
 using TrustSign.Common.Enums;
@@ -75,7 +76,7 @@ internal sealed class InvoicePdfService(
                 .SetFontSize(11)
                 .SimulateBold()
                 .SetFontColor(PrimaryBlue));
-            receiptInfoCell.Add(new Paragraph($"Ngày tạo: {invoice.CreatedAt:dd/MM/yyyy HH:mm}")
+            receiptInfoCell.Add(new Paragraph($"Ngày tạo: {VietnamTime.Format(invoice.CreatedAt)}")
                 .SetFontSize(9)
                 .SetFontColor(TextMuted));
             headerTable.AddCell(receiptInfoCell);
@@ -108,7 +109,7 @@ internal sealed class InvoicePdfService(
             paymentStatusCell.Add(new Paragraph(statusText).SetFontSize(13).SimulateBold().SetFontColor(statusColor));
             if (invoice.PaidAt.HasValue)
             {
-                paymentStatusCell.Add(new Paragraph($"Thanh toán lúc: {invoice.PaidAt.Value:dd/MM/yyyy HH:mm}")
+                paymentStatusCell.Add(new Paragraph($"Thanh toán lúc: {VietnamTime.Format(invoice.PaidAt.Value)}")
                     .SetFontSize(9).SetFontColor(TextMuted));
             }
             if (invoice.SepayTransactionId.HasValue)
@@ -163,7 +164,7 @@ internal sealed class InvoicePdfService(
             // 4. Footer Note
             var note = new Paragraph(
                 "Biên nhận này là chứng từ điện tử xác nhận giao dịch thanh toán gói dịch vụ trên nền tảng TrustSign qua cổng SePay. " +
-                "Mọi thắc mắc xin vui lòng liên hệ bộ phận hỗ trợ khách hàng: support@trustsign.vn.")
+                "Biên nhận không thay thế hóa đơn giá trị gia tăng.")
                 .SetFontSize(9)
                 .SimulateItalic()
                 .SetFontColor(TextMuted)

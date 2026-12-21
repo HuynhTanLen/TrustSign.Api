@@ -728,6 +728,38 @@ internal sealed class ContractService(
         return expired.Count;
     }
 
+    public async Task<int> RemindDueSoonAsync(CancellationToken cancel = default)
+    {
+        DateTimeOffset now = timeProvider.GetUtcNow();
+        int reminded = 0;
+        foreach (Contract contract in await contracts.ListDueReminderCandidatesAsync(now, now + Contract.DueReminderLead, cancel))
+        {
+            if (!contract.NeedsDueReminder(now) ||
+                contract.Signers.FirstOrDefault(s => s.Status == SignerStatus.Current) is not { } current ||
+                !await TrySendFirstSignerNotificationAsync(contract, current, cancel, dueSoon: true))
+            {
+                continue; // gửi lỗi thì chưa đánh dấu, lượt quét sau thử lại
+            }
+
+            if (await users.FindByIdAsync(contract.CreatedByUserId, cancel) is { } creator &&
+                !string.Equals(creator.Email, current.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                await TrySendCreatorEmailAsync(
+                    contract,
+                    creator,
+                    "Hợp đồng sắp hết hạn ký",
+                    $"Hạn ký là <strong>{VietnamTime.Format(contract.DueAt!.Value)}</strong>. Đang chờ lượt #{current.SignOrder} <strong>{WebUtility.HtmlEncode(current.FullName)}</strong> ({WebUtility.HtmlEncode(current.Email)}, {RoleLabel(current.Role)}); hệ thống vừa gửi email nhắc người này. Quá hạn thì hợp đồng đóng lại và không ký tiếp được.",
+                    cancel);
+            }
+
+            contract.MarkDueReminderSent(now);
+            await contracts.SaveChangesAsync(cancel);
+            reminded++;
+        }
+
+        return reminded;
+    }
+
     public async Task<Result> CoordinateAsync(
         Guid contractId,
         Guid signerId,
@@ -939,7 +971,8 @@ internal sealed class ContractService(
     private async Task<bool> TrySendFirstSignerNotificationAsync(
         Contract contract,
         ContractSigner firstSigner,
-        CancellationToken cancel)
+        CancellationToken cancel,
+        bool dueSoon = false)
     {
         try
         {
@@ -957,7 +990,7 @@ internal sealed class ContractService(
 
             string html = $"""
                 <div style="font-family:'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2328;line-height:1.6;">
-                  <h2 style="color:#1b3a5c;margin-bottom:12px;">Yêu cầu {roleLabel} hợp đồng điện tử</h2>
+                  <h2 style="color:#1b3a5c;margin-bottom:12px;">{(dueSoon ? $"Hợp đồng sắp hết hạn {roleLabel}" : $"Yêu cầu {roleLabel} hợp đồng điện tử")}</h2>
                   <p>Xin chào <strong>{safeSigner}</strong>,</p>
                   <p>Bạn được mời {roleLabel} hợp đồng <strong>{safeTitle}</strong> (Mã: <code>{contract.Code}</code>) trên nền tảng Chữ Tín (TrustSign).</p>
                   <p>Hạn xử lý: <strong>{(contract.DueAt is { } dueAt ? VietnamTime.Format(dueAt) : "không giới hạn")}</strong></p>
@@ -973,7 +1006,7 @@ internal sealed class ContractService(
                 """;
 
             await emailSender.SendAsync(
-                new EmailMessage(firstSigner.Email, $"[Chữ Tín] Mời {roleLabel} hợp đồng {contract.Code} - {contract.Title}", html),
+                new EmailMessage(firstSigner.Email, $"[Chữ Tín] {(dueSoon ? $"Sắp hết hạn {roleLabel}" : $"Mời {roleLabel}")} hợp đồng {contract.Code} - {contract.Title}", html),
                 cancel);
             return true;
         }
