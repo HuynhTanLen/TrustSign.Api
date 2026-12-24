@@ -985,7 +985,7 @@ internal sealed class ContractService(
                 RecipientRole.Coordinator => "điều phối",
                 _ => "ký",
             };
-            string signingToken = mediaSigner.CreateSigningToken(contract.Id, firstSigner.Id, timeProvider.GetUtcNow());
+            string signingToken = mediaSigner.CreateSigningToken(contract.Id, firstSigner.Id, timeProvider.GetUtcNow(), contract.DueAt);
             string signUrl = $"{baseUrl}/sign/{Uri.EscapeDataString(signingToken)}";
 
             string html = $"""

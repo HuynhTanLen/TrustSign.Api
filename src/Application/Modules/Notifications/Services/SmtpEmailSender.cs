@@ -40,23 +40,11 @@ internal sealed class SmtpEmailSender(IOptions<SmtpOptions> options, ILogger<Smt
             client.Credentials = new NetworkCredential(_options.Username, _options.Password);
         }
 
-        try
-        {
-            using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            timeoutCts.CancelAfter(DefaultSmtpTimeoutMs);
+        // Lỗi ném ra cho nơi gọi quyết định: nuốt ở đây thì nhắc ký và nhắc hạn bị ghi nhận là đã gửi.
+        using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeoutCts.CancelAfter(DefaultSmtpTimeoutMs);
 
-            await client.SendMailAsync(mail, timeoutCts.Token);
-            logger.LogInformation("Đã gửi email '{Subject}' tới {Recipient}.", message.Subject, message.To);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !cancel.IsCancellationRequested)
-        {
-            logger.LogWarning(
-                ex,
-                "Không thể kết nối SMTP ({Host}:{Port}) để gửi email '{Subject}' tới {Recipient}.",
-                _options.Host,
-                _options.Port,
-                message.Subject,
-                message.To);
-        }
+        await client.SendMailAsync(mail, timeoutCts.Token);
+        logger.LogInformation("Đã gửi email '{Subject}' tới {Recipient}.", message.Subject, message.To);
     }
 }
