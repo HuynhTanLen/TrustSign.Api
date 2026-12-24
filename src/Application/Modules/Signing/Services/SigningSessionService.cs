@@ -93,8 +93,9 @@ internal sealed class SigningSessionService(
         }
         catch (Exception ex)
         {
-            // Lỗi gửi mail không chặn luồng: người ký có thể bấm gửi lại OTP.
+            // Báo lỗi để người ký bấm gửi lại, thay vì chờ một mã không bao giờ tới.
             logger.LogWarning(ex, "Không thể gửi email OTP tới {Email}", signer.Email);
+            return SigningErrors.OtpEmailFailed;
         }
 
         return now.Add(OtpLifetime);

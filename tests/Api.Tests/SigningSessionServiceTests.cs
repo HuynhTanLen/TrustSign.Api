@@ -3,11 +3,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TrustSign.Application.Modules.Contracts;
 using TrustSign.Application.Modules.Media;
+using TrustSign.Application.Modules.Notifications;
 using TrustSign.Application.Modules.Signing;
 using TrustSign.Common;
 using TrustSign.Common.Enums;
 using TrustSign.Common.Errors;
 using TrustSign.Domain.Entities.Contracts;
+using TrustSign.Domain.IRepositories.Contracts;
 
 namespace TrustSign.Api.Tests;
 
@@ -81,6 +83,32 @@ public sealed class SigningSessionServiceTests
 
         Assert.True((await service.DeclineAsync(token, "Sai giá", TestContext.Current.CancellationToken)).IsSuccess);
         Assert.Equal(1, declined);
+    }
+
+    [Fact]
+    public async Task RequestOtp_reports_an_error_when_the_email_cannot_be_sent()
+    {
+        Contract contract = Contract.CreateDraft(
+            Guid.NewGuid(), Guid.NewGuid(), "HD-S", "HĐ", null, "k", new string('a', 64), 100, Guid.NewGuid(), "A", DateTimeOffset.UtcNow).Value;
+        contract.SetSigners([new ContractSignerSpec("Người 1", "n1@x.vn")], DateTimeOffset.UtcNow);
+        contract.MarkSent(DateTimeOffset.UtcNow.AddDays(3), DateTimeOffset.UtcNow);
+        IContractRepository contracts = Stub.Create<IContractRepository>(new()
+        {
+            [nameof(IContractRepository.FindByIdAsync)] = _ => Task.FromResult<Contract?>(contract)
+        });
+        bool smtpDown = true;
+        IEmailSender emails = Stub.Create<IEmailSender>(new()
+        {
+            [nameof(IEmailSender.SendAsync)] = _ => smtpDown ? Task.FromException(new InvalidOperationException("SMTP down")) : Task.CompletedTask
+        });
+        SigningSessionService service = new(contracts, null!, _storage, null!, emails, _cache, TimeProvider.System, NullLogger<SigningSessionService>.Instance);
+        string token = ContractLinks.CreateSigningToken(_storage, contract.Id, contract.Signers[0].Id, DateTimeOffset.UtcNow);
+
+        Result<DateTimeOffset> failed = await service.RequestOtpAsync(token, TestContext.Current.CancellationToken);
+        Assert.Equal(SigningErrors.OtpEmailFailed, failed.Error);
+
+        smtpDown = false;
+        Assert.True((await service.RequestOtpAsync(token, TestContext.Current.CancellationToken)).IsSuccess);
     }
 
     private static readonly DateTimeOffset Sent = new(2026, 11, 8, 9, 0, 0, TimeSpan.Zero);

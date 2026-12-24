@@ -9,6 +9,9 @@ public static class SigningErrors
     public static readonly Error OtpRequired =
         Error.Validation("Signing.OtpRequired", "Vui lòng xác thực mã OTP trước khi ký hoặc từ chối hợp đồng.");
 
+    public static readonly Error OtpEmailFailed =
+        Error.Validation("Signing.OtpEmailFailed", "Không gửi được email chứa mã OTP. Vui lòng thử lại sau ít phút.");
+
     public static readonly Error SavedSignatureNotFound =
         Error.NotFound("Signing.SavedSignatureNotFound", "Không tìm thấy chữ ký mẫu.");
 
