@@ -9,13 +9,12 @@ internal sealed class LocalMediaStorage : IMediaStorage
 
     public LocalMediaStorage(IOptions<MediaOptions> options)
     {
-        string rawRoot = Path.IsPathRooted(options.Value.StorageRootPath)
-            ? options.Value.StorageRootPath
-            : Path.Combine(AppContext.BaseDirectory, options.Value.StorageRootPath);
-
-        _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawRoot));
+        _root = ResolveRoot(options.Value.StorageRootPath);
         _rootWithSeparator = _root + Path.DirectorySeparatorChar;
     }
+
+    internal static string ResolveRoot(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(AppContext.BaseDirectory, path)));
 
     public async Task SaveAsync(string storageKey, ReadOnlyMemory<byte> bytes, CancellationToken cancel = default)
     {

@@ -22,6 +22,8 @@ $envFile = Join-Path $PSScriptRoot '.env'
 if (-not $SkipEnv -and -not (Test-Path $envFile)) { throw "Khong thay $envFile" }
 $postgres = Get-ServiceContainer 'postgres'
 $api = Get-ServiceContainer 'api'
+$minio = Invoke-Docker ps -aq --filter 'label=com.docker.compose.project=trustsign-home' --filter 'label=com.docker.compose.service=minio'
+if (-not $minio) { Write-Warning 'Chua co container minio: chi sao luu tep tren o dia. Binh thuong neu chua chuyen sang MinIO.' }
 
 # Ghi vao thu muc .partial, chi doi ten khi moi buoc thanh cong: thu muc khong co duoi .partial la ban day du.
 $final = Join-Path $Destination (Get-Date -Format 'yyyyMMdd-HHmmss')
@@ -36,6 +38,10 @@ Invoke-Docker exec $postgres rm /tmp/backup.dump
 
 Invoke-Docker cp -q "${api}:/app/keys" (Join-Path $work 'keys')
 Invoke-Docker cp -q "${api}:/app/storage" (Join-Path $work 'storage')
+if ($minio) {
+    Invoke-Docker cp -q "${minio}:/data" (Join-Path $work 'minio')
+    if (-not (Test-Path (Join-Path $work 'minio\trustsign'))) { throw 'Ban sao luu thieu bucket minio\trustsign' }
+}
 if (-not (Test-Path (Join-Path $work 'keys\signing-key.pem'))) { throw 'Ban sao luu thieu keys\signing-key.pem' }
 
 if (-not $SkipEnv) { Copy-Item $envFile (Join-Path $work '.env') }

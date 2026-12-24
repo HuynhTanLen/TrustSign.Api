@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace TrustSign.Application.Modules.Media;
 
@@ -12,7 +13,13 @@ public static class MediaModule
     {
         services.AddOptions<MediaOptions>().BindConfiguration(MediaOptions.SectionName);
 
-        services.AddSingleton<IMediaStorage, LocalMediaStorage>();
+        services.AddSingleton<IMediaStorage>(provider =>
+        {
+            IOptions<MediaOptions> options = provider.GetRequiredService<IOptions<MediaOptions>>();
+            IMediaStorage store = string.IsNullOrWhiteSpace(options.Value.S3Endpoint) ? new LocalMediaStorage(options) : new S3MediaStorage(options);
+            return new EncryptedMediaStorage(store, options);
+        });
+        services.AddHostedService<MediaStorageStartup>();
         services.AddSingleton<IMediaSigner, HmacMediaSigner>();
         services.AddSingleton<IMediaCipher, AesMediaCipher>();
 

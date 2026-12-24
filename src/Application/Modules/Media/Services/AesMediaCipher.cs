@@ -11,14 +11,19 @@ internal sealed class AesMediaCipher : IMediaCipher
 
     private readonly byte[] _key;
 
-    public AesMediaCipher(IOptions<MediaOptions> options)
+    // Giữ nguyên "info" cũ để đọc được ảnh eKYC đã lưu.
+    public AesMediaCipher(IOptions<MediaOptions> options) : this(options, "trustsign-ekyc-images-v1")
     {
-        // Khóa suy ra từ bí mật lưu trữ sẵn có nên không cần thêm cấu hình. Giữ nguyên "info" cũ để đọc được ảnh eKYC đã lưu.
+    }
+
+    /// <summary>Khóa suy ra từ bí mật lưu trữ sẵn có nên không cần thêm cấu hình; mỗi purpose là một khóa riêng.</summary>
+    internal AesMediaCipher(IOptions<MediaOptions> options, string purpose)
+    {
         _key = HKDF.DeriveKey(
             HashAlgorithmName.SHA256,
             Encoding.UTF8.GetBytes(options.Value.TokenSecret),
             32,
-            info: "trustsign-ekyc-images-v1"u8.ToArray());
+            info: Encoding.UTF8.GetBytes(purpose));
     }
 
     public byte[] Encrypt(byte[] plain)

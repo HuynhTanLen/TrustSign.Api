@@ -101,7 +101,7 @@ Cần `postgres` và `api` đã được tạo (`postgres` đang chạy). Kết 
 powershell -ExecutionPolicy Bypass -File deploy\backup.ps1
 ```
 
-- Gồm `database.dump`, `keys\`, `storage\`, `.env`.
+- Gồm `database.dump`, `keys\`, `minio\` (tệp hiện hành), `storage\` (tệp trên ổ đĩa trước khi chuyển sang MinIO), `.env`.
 - Thư mục có đuôi `.partial` là bản **hỏng**, không dùng.
 - Chép ra ngoài máy này (ổ rời, hoặc cloud sau khi nén có mật khẩu). Trong đó có khóa bí mật và dữ liệu cá nhân.
 
@@ -136,6 +136,24 @@ docker cp "$b\keys\." trustsign-home-api-1:/app/keys
 docker cp "$b\storage\." trustsign-home-api-1:/app/storage
 ```
 
+Kho tệp MinIO (UID 65532), dừng MinIO trước khi chép:
+
+```powershell
+docker compose -f deploy/docker-compose.home.yml stop minio
+```
+
+```powershell
+docker cp "$b\minio\." trustsign-home-minio-1:/data
+```
+
+```powershell
+docker run --rm -v trustsign-home_minio:/m postgres:17-alpine chown -R 65532:65532 /m
+```
+
+```powershell
+docker compose -f deploy/docker-compose.home.yml start minio
+```
+
 Trả quyền cho user chạy API (UID 1654):
 
 ```powershell
@@ -149,7 +167,7 @@ docker compose -f deploy/docker-compose.home.yml start api
 ## Không được làm
 
 - `docker compose ... down -v`: cờ `-v` xóa database, khóa ký và file hợp đồng.
-- Đổi `Media__TokenSecret` khi đã có dữ liệu: không giải mã được khóa CA và ảnh eKYC.
+- Đổi `Media__TokenSecret` khi đã có dữ liệu: không giải mã được khóa CA, ảnh eKYC và **mọi hợp đồng đã lưu**.
 - Đổi `POSTGRES_PASSWORD` trong `.env` sau lần chạy đầu: database vẫn giữ mật khẩu cũ.
 - Commit `deploy\.env` hoặc thư mục sao lưu.
 

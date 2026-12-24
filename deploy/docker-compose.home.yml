@@ -13,6 +13,8 @@ services:
       Jwt__PrivateKeyPath: /app/keys/signing-key.pem
       Jwt__CreateKeyIfMissing: "true" # sinh khóa lần đầu, giữ lại nhờ volume keys
       Media__StorageRootPath: /app/storage/contracts
+      # Để trống S3Endpoint thì quay về lưu trên ổ đĩa ở StorageRootPath (tệp tạo sau khi chuyển chỉ có trong MinIO).
+      Media__S3Endpoint: http://minio:9000
       ConnectionStrings__TrustSignDb: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
     volumes:
       - keys:/app/keys
@@ -20,6 +22,20 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      minio:
+        condition: service_started
+
+  # Kho tệp S3, chỉ API trong mạng compose gọi được: không mở cổng.
+  # MinIO bản cộng đồng đã ngừng bảo trì nên ghim đúng image đã thử, không dùng latest.
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:cee9a8e35885e93f14b3cb32960e5017aff74e2adfb52ba87c65003b0163886b
+    restart: unless-stopped
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: ${Media__S3AccessKey:?Thieu Media__S3AccessKey trong deploy/.env}
+      MINIO_ROOT_PASSWORD: ${Media__S3SecretKey:?Thieu Media__S3SecretKey trong deploy/.env}
+    volumes:
+      - minio:/data
 
   frontend:
     build:
@@ -63,3 +79,4 @@ volumes:
   pg:
   keys:
   storage:
+  minio:
