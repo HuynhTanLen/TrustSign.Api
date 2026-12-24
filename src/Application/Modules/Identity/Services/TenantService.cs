@@ -82,6 +82,11 @@ internal sealed class TenantService(
             return IdentityErrors.SessionInvalid;
         }
 
+        if (user.Role == UserRole.Admin)
+        {
+            return IdentityErrors.AdminCannotCreateTenant;
+        }
+
         // Người tạo là người giữ tài khoản (thường là người quản lý hợp đồng), không nhất thiết là người đại diện pháp luật:
         // vẫn phải xác minh danh tính để biết ai thao tác, còn người đại diện thì nhập theo giấy ĐKKD.
         if (await identityChecker.GetVerifiedFullNameAsync(userId, cancel) is null)

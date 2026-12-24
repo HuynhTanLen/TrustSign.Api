@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using TrustSign.Application.Modules.Media;
 using TrustSign.Application.Modules.Notifications;
@@ -25,7 +26,8 @@ internal sealed class AuthService(
     IOptions<JwtOptions> jwtOptions,
     IOptions<SmtpOptions> smtpOptions,
     IMediaSigner mediaSigner,
-    TimeProvider timeProvider) : IAuthService
+    TimeProvider timeProvider,
+    ILogger<AuthService> logger) : IAuthService
 {
     public static readonly TimeSpan PasswordResetTokenLifetime = TimeSpan.FromMinutes(30);
 
@@ -543,9 +545,7 @@ internal sealed class AuthService(
             </div>
             """;
 
-        await emailSender.SendAsync(
-            new EmailMessage(user.Email, "[Chữ Tín] Đặt lại mật khẩu tài khoản", html),
-            cancel);
+        await TrySendAsync(new EmailMessage(user.Email, "[Chữ Tín] Đặt lại mật khẩu tài khoản", html), cancel);
     }
 
     private AuthSessionResultDto IssueSessionResult(
@@ -602,9 +602,22 @@ internal sealed class AuthService(
             </div>
             """;
 
-        await emailSender.SendAsync(
-            new EmailMessage(user.Email, "[Chữ Tín] Xác minh địa chỉ email tài khoản", html),
-            cancel);
+        await TrySendAsync(new EmailMessage(user.Email, "[Chữ Tín] Xác minh địa chỉ email tài khoản", html), cancel);
+    }
+
+    /// <summary>
+    /// Gửi lỗi chỉ ghi log: tài khoản đã lưu và người dùng bấm gửi lại được; báo lỗi ở quên mật khẩu còn lộ email nào có tài khoản.
+    /// </summary>
+    private async Task TrySendAsync(EmailMessage message, CancellationToken cancel)
+    {
+        try
+        {
+            await emailSender.SendAsync(message, cancel);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Không gửi được email '{Subject}' tới {Recipient}", message.Subject, message.To);
+        }
     }
 
     private static UserTenantMembership? SelectActiveTenant(

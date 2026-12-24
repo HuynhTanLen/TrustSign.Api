@@ -137,6 +137,9 @@ public static class IdentityErrors
         Error.Forbidden("Identity.NotVerified", "Bạn cần xác minh danh tính (eKYC) trước khi tạo hợp đồng.");
 
     /// <summary>Cùng mã với <see cref="IdentityNotVerified"/> để giao diện dẫn người dùng tới cùng một chỗ làm eKYC.</summary>
+    public static readonly Error AdminCannotCreateTenant =
+        Error.Forbidden("Tenant.AdminCannotCreate", "Tài khoản quản trị nền tảng không được tạo doanh nghiệp, vì chính tài khoản này duyệt hồ sơ doanh nghiệp.");
+
     public static readonly Error IdentityNotVerifiedForTenant =
         Error.Forbidden("Identity.NotVerified", "Bạn cần xác minh danh tính (eKYC) trước khi tạo doanh nghiệp: họ tên trên CCCD sẽ là người đại diện theo pháp luật.");
 

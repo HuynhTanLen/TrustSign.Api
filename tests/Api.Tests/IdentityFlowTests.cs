@@ -66,7 +66,8 @@ public sealed class IdentityFlowTests
             jwtOptions,
             smtpOptions,
             _signer,
-            _clock);
+            _clock,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AuthService>.Instance);
         _userService = new UserService(_store, _store, _store, _media, _signer, _clock);
         _tenants = new TenantService(
             _store,
@@ -88,6 +89,32 @@ public sealed class IdentityFlowTests
         public Task<bool> IsVerifiedAsync(Guid userId, CancellationToken cancel) => Task.FromResult(Name is not null);
 
         public Task<string?> GetVerifiedFullNameAsync(Guid userId, CancellationToken cancel) => Task.FromResult(Name);
+    }
+
+    [Fact]
+    public async Task Platform_admin_cannot_create_a_business()
+    {
+        User admin = User.CreateAdmin("quantri@trustsign.vn", "Quản trị", _hasher.Hash("TrustSign@2026"), _clock.GetUtcNow());
+        await ((IUserRepository)_store).AddAsync(admin, CancellationToken.None);
+
+        Result<TenantSessionResponseDto> result = await _tenants.CreateTenantAsync(
+            admin.Id, Guid.NewGuid(), new CreateTenantRequestDto("Công ty Của Admin", null, null, null), CancellationToken.None);
+
+        Assert.Equal(IdentityErrors.AdminCannotCreateTenant, result.Error);
+    }
+
+    [Fact]
+    public async Task Smtp_outage_does_not_break_register_or_forgot_password()
+    {
+        await RegisterVerifyAndLoginAsync("cu@company.vn", "Người Cũ");
+        _emails.Fails = true;
+
+        Result<RegisterResultDto> registered = await _auth.RegisterAsync(
+            new RegisterRequestDto("Người Mới", "moi@company.vn", "TrustSign@2026", AcceptTerms: true), CancellationToken.None);
+        Result<ActionMessageDto> forgot = await _auth.ForgotPasswordAsync("cu@company.vn", CancellationToken.None);
+
+        Assert.True(registered.IsSuccess);
+        Assert.True(forgot.IsSuccess);
     }
 
     [Fact]
@@ -621,8 +648,15 @@ public sealed class IdentityFlowTests
     {
         public EmailMessage? LastSent { get; private set; }
 
+        public bool Fails { get; set; }
+
         public Task SendAsync(EmailMessage message, CancellationToken cancel)
         {
+            if (Fails)
+            {
+                throw new InvalidOperationException("SMTP down");
+            }
+
             LastSent = message;
             return Task.CompletedTask;
         }
